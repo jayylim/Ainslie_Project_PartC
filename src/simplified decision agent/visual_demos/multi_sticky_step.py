@@ -1,5 +1,5 @@
 '''
-Multi-decision sticky step: aggregate panels, choice/stick grid, Beta belief.
+Visual demonstration of multiple independent sticky decisions being made in parallel by the same agent
 
 Run from the package root:
 
@@ -14,6 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+
 try:
     matplotlib.use("MacOSX")
 except Exception:
@@ -21,8 +22,11 @@ except Exception:
 
 from agents.agent_configs import sticky_params
 from agents.sticky_agent import StickyHypAgent
+
 from environments.multi_sticky_timeline import MultiStickyTimelineEnvironment
 
+
+# configure multiple parallel decision environments
 env_params = {
     "length": None,
     "start": 0,
@@ -52,7 +56,7 @@ fixed_stickiness = prior_alpha / (prior_alpha + prior_beta)
 
 COLORS = {"cheat": "#c44e52", "resist": "#4c72b0", "belief": "#2ca02c"}
 
-
+# check if the last action was a stick or switch
 def stuck_label(environment, decision_id, intent):
     last = environment.last_action.get(decision_id)
     if last is None:
@@ -193,7 +197,7 @@ def main():
     steps = 0
     ids = environment.decision_ids
     history = {decision: {"actions": [], "stuck": []} for decision in ids}
-    s_history = [environment.s_hat()]  # prior mean at step 0
+    s_history = [environment.perceived_s()]  # prior mean at step 0
 
     n = len(ids)
     fig = plt.figure(figsize=(4.0 * n + 3.5, 7.5))
@@ -232,8 +236,8 @@ def main():
             dinfo = info["per_decision"][decision]
             history[decision]["actions"].append(dinfo["realized"])
             history[decision]["stuck"].append(dinfo["stuck"])
-        s_history.append(info["s_hat"])
-        print(f"  committed  ŝ={info['s_hat']:.3f}")
+        s_history.append(info["perceived_s"])
+        print(f"  committed  ŝ={info['perceived_s']:.3f}")
 
     print("Done.")
     plt.show()

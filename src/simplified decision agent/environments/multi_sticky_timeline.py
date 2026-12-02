@@ -21,7 +21,7 @@ ACTION_MAP = {
     "resist": "LL",
 }
 
-
+# makes each decision type look like a single independent decision environment, calling all methods and logic from the same multi-decision environment
 class _DecisionView:
     """Single-decision adapter so StickyHypAgent valuation runs unchanged."""
 
@@ -45,8 +45,8 @@ class _DecisionView:
     def simulate(self, state, action):
         return self._parent.simulate(state, action, self.decision_id)
 
-    def s_hat(self):
-        return self._parent.s_hat()
+    def perceived_s(self):
+        return self._parent.perceived_s()
 
 
 class MultiStickyTimelineEnvironment:
@@ -60,10 +60,6 @@ class MultiStickyTimelineEnvironment:
         prior_beta=1.0,
         beta_belief=None,
     ):
-        if not decisions:
-            raise ValueError("decisions must be a non-empty mapping")
-        if decision_interval is None or decision_interval <= 0:
-            raise ValueError("decision_interval must be a positive number of hours")
 
         self.decisions = {}
         self.decision_ids = []
@@ -89,10 +85,6 @@ class MultiStickyTimelineEnvironment:
         self.decision_interval = decision_interval
         self.action_map = ACTION_MAP
 
-        if prior_alpha is not None and prior_alpha <= 0:
-            raise ValueError("prior_alpha must be positive")
-        if prior_beta is not None and prior_beta <= 0:
-            raise ValueError("prior_beta must be positive")
         self.prior_alpha = float(prior_alpha if prior_alpha is not None else 1.0)
         self.prior_beta = float(prior_beta if prior_beta is not None else 1.0)
         if beta_belief is not None:
@@ -108,8 +100,8 @@ class MultiStickyTimelineEnvironment:
         self.intent_history = []  # list of intent dicts per period
         self.action_history = []  # list of realized dicts per period
 
-    def s_hat(self):
-        """Posterior mean ŝ = E[s | data] from the shared beta_belief, or None."""
+    # take distribution mean as perceived stickiness
+    def perceived_s(self):
         if self.beta_belief is None:
             return None
         return self.beta_belief.mean()
@@ -159,24 +151,16 @@ class MultiStickyTimelineEnvironment:
 
     def step(self, intents):
         """
-        Realize intents for EVERY decision at the current clock time, then
+        Realize intents (preferences) for all decision at the current clock time, then
         advance by decision_interval hours.
 
         `intents` must map every decision_id to "cheat" or "resist".
 
         Returns (next_state, finished, info) where info has:
           per_decision: {id: {intent, realized, stuck, aligned}}
-          s_hat
+          perceived_s
           period_hours
         """
-        if not isinstance(intents, dict):
-            raise TypeError(f"intents must be a dict, got {type(intents).__name__}")
-        missing = [did for did in self.decision_ids if did not in intents]
-        if missing:
-            raise ValueError(f"Missing intents for decisions: {missing}")
-        extra = [did for did in intents if did not in self.decisions]
-        if extra:
-            raise ValueError(f"Unknown decision ids in intents: {extra}")
 
         per_decision = {}
         realized_period = {}
@@ -219,7 +203,7 @@ class MultiStickyTimelineEnvironment:
 
         info = {
             "per_decision": per_decision,
-            "s_hat": self.s_hat(),
+            "perceived_s": self.perceived_s(),
             "period_hours": self.decision_interval,
         }
         return self.time_step, finished, info
