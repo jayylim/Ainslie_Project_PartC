@@ -33,6 +33,7 @@ except Exception:
 
 from agents.agent_configs import sticky_params
 from agents.sticky_agent import StickyHypAgent
+from agents.soph_sticky_agent import SophStickyAgent
 from environments.sticky_timeline import StickyTimelineEnvironment
 from main import env_params, sticky_env_params, max_steps
 
@@ -41,6 +42,10 @@ prior_alpha = sticky_env_params["prior_alpha"]
 prior_beta = sticky_env_params["prior_beta"]
 fixed_stickiness = prior_alpha / (prior_alpha + prior_beta)  # prior mean / preset
 learn_stickiness = sticky_params["learn_stickiness"]
+
+#agent constructors
+AGENT_CLASS = StickyHypAgent # choose between StickyHypAgent and SophStickyAgent
+agent_params = {**sticky_params, "perceived_s": fixed_stickiness}
 
 COLORS = {
     "dessert": "#c44e52",
@@ -353,10 +358,7 @@ def main():
         **sticky_env_params,
     )
     beta_belief = environment.beta_belief
-    # Preset perceived_s = prior mean α/(α+β); used whenever learn_stickiness is Off
-    agent = StickyHypAgent(
-        **{**sticky_params, "perceived_s": fixed_stickiness}
-    )
+    agent = AGENT_CLASS(**agent_params)
     state = environment.reset()
 
     finished = False
