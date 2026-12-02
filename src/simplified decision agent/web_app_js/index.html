@@ -293,6 +293,64 @@
     gap: 0.5rem;
     padding: 0.65rem 1.1rem 0.9rem;
   }
+  .ms-decisions-wrap {
+    grid-column: 1 / -1;
+    margin-top: 0.35rem;
+  }
+  .ms-decisions-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 0.35rem;
+    font-family: ui-sans-serif, system-ui, sans-serif;
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+  .ms-decisions-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: ui-sans-serif, system-ui, sans-serif;
+    font-size: 0.85rem;
+  }
+  .ms-decisions-table th {
+    text-align: left;
+    font-weight: 500;
+    color: var(--muted);
+    font-size: 0.75rem;
+    padding: 0.25rem 0.4rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .ms-decisions-table td {
+    padding: 0.3rem 0.4rem;
+  }
+  .ms-decisions-table input {
+    width: 100%;
+    padding: 0.3rem 0.45rem;
+    border: 1px solid #c9d0da;
+    border-radius: 6px;
+    font-size: 0.85rem;
+  }
+  .ms-btn-remove {
+    padding: 0.25rem 0.55rem;
+    border-radius: 6px;
+    border: 1px solid #c9d0da;
+    background: #fff;
+    color: var(--error);
+    cursor: pointer;
+    font-size: 0.8rem;
+  }
+  #msConfigError {
+    display: none;
+    grid-column: 1 / -1;
+    padding: 0.55rem 0.75rem;
+    border-radius: 7px;
+    border: 1px solid var(--error-border);
+    background: var(--error-bg);
+    color: var(--error);
+    font-family: ui-sans-serif, system-ui, sans-serif;
+    font-size: 0.85rem;
+  }
+  #msConfigError.show { display: block; }
 </style>
 </head>
 <body>
@@ -300,7 +358,7 @@
   <h1>Decision Agent demos</h1>
   <p class="subtitle">Each tab is one demo · Hyperbolic Curves uses its own parameter set</p>
 
-  <div class="panel">
+  <div class="panel" id="sharedParamsPanel">
     <div class="panel-label">
       <span id="paramsPanelLabel">Hyperbolic parameters</span>
       <button type="button" class="secondary" id="btnResetDefaults">Reset to default</button>
@@ -345,11 +403,70 @@
     </div>
   </div>
 
+  <div class="panel hidden" id="multiStickyParamsPanel">
+    <div class="panel-label">
+      <span>Multi-Sticky parameters</span>
+      <button type="button" class="secondary" id="btnMsResetDefaults">Reset to default</button>
+    </div>
+    <div class="params">
+      <label>Discount factor (k)
+        <input type="number" id="msDiscountFactor" value="0.6" min="0" step="0.05"/>
+      </label>
+      <label>Agent horizon
+        <input type="number" id="msHorizon" value="10" min="1" step="1"/>
+      </label>
+      <label>Max steps
+        <input type="number" id="msMaxSteps" value="50" min="1" step="1" placeholder="blank = none"/>
+      </label>
+      <label>Vision
+        <div class="vision-toggle">
+          <button type="button" id="msVisionShort" data-v="short">Short</button>
+          <button type="button" id="msVisionLong" data-v="long" class="active">Long</button>
+        </div>
+      </label>
+      <label>Learn stickiness
+        <div class="vision-toggle">
+          <button type="button" id="msLearnOff">Off</button>
+          <button type="button" id="msLearnOn" class="active">On</button>
+        </div>
+      </label>
+      <label>Prior α
+        <input type="number" id="msPriorAlpha" value="1" min="0.01" step="0.1"/>
+      </label>
+      <label>Prior β
+        <input type="number" id="msPriorBeta" value="1" min="0.01" step="0.1"/>
+      </label>
+      <span id="msPriorMean" style="align-self:flex-end;padding-bottom:0.35rem;color:var(--muted);font-size:0.85rem;font-family:ui-sans-serif,system-ui,sans-serif;">
+        prior ŝ=0.500
+      </span>
+      <div class="ms-decisions-wrap">
+        <div class="ms-decisions-header">
+          <span>Parallel decisions (SS delay is fixed at 0h; all share one Beta belief)</span>
+          <button type="button" class="secondary" id="btnMsAddDecision">+ Add decision</button>
+        </div>
+        <table class="ms-decisions-table">
+          <thead>
+            <tr>
+              <th>Decision name</th>
+              <th>SS value</th>
+              <th>LL value</th>
+              <th>LL delay (h)</th>
+              <th style="width:68px;"></th>
+            </tr>
+          </thead>
+          <tbody id="msDecisionsBody"></tbody>
+        </table>
+      </div>
+      <div id="msConfigError" role="alert"></div>
+    </div>
+  </div>
+
   <div class="tabs">
     <button type="button" data-demo="hyperbolic_ss_ll" class="active">Hyperbolic Curves</button>
     <button type="button" data-demo="visualise_sails">Simulating Decisions</button>
     <button type="button" data-demo="sticky">Sticky Decisions</button>
     <button type="button" data-demo="sticky_step">Learning about Stickiness</button>
+    <button type="button" data-demo="multi_sticky">Multiple Sticky Decisions</button>
     <button type="button" data-demo="scan">Scan</button>
   </div>
 
@@ -416,6 +533,12 @@
         </label>
       </div>
       <span id="scanHint" style="color:var(--muted);">Uses top reward / k / horizon; strength sliders filter the plot only; click a row for prior Beta(α, β)</span>
+    </div>
+    <div id="chromeMultiSticky" class="chrome hidden">
+      <button type="button" class="secondary" id="btnMsReset">Reset</button>
+      <button type="button" class="secondary" id="btnMsStepBack">Step back</button>
+      <button type="button" class="action" id="btnMsStep">Step</button>
+      <span id="msStepHint" style="color:var(--muted);">Step commits all parallel decisions for the current day and updates the shared Beta belief</span>
     </div>
 
     <div id="singleView">

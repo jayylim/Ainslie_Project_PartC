@@ -44,6 +44,7 @@ from main import (
 import plot_series
 from prior_from_mean import integers_for_mean
 import scan_sticky_learning as sticky_scan
+from multi_sticky_module import register_multi_sticky_routes
 
 # === Defaults (agent from agent_configs; env/max_steps / sticky prior from main.py) ===
 DEFAULT_DELAY_MAX = 24
@@ -65,6 +66,7 @@ _scan_cache = {
 }
 
 app = Flask(__name__)
+register_multi_sticky_routes(app)
 
 # Immutable defaults for "Reset to default"
 _DEFAULT_CONFIG = {
@@ -1088,6 +1090,64 @@ PAGE = r"""
     font-family: ui-sans-serif, system-ui, sans-serif;
     margin: 0 0 0.2rem;
   }
+  .ms-decisions-wrap {
+    grid-column: 1 / -1;
+    margin-top: 0.35rem;
+  }
+  .ms-decisions-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 0.35rem;
+    font-family: ui-sans-serif, system-ui, sans-serif;
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+  .ms-decisions-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: ui-sans-serif, system-ui, sans-serif;
+    font-size: 0.85rem;
+  }
+  .ms-decisions-table th {
+    text-align: left;
+    font-weight: 500;
+    color: var(--muted);
+    font-size: 0.75rem;
+    padding: 0.25rem 0.4rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .ms-decisions-table td {
+    padding: 0.3rem 0.4rem;
+  }
+  .ms-decisions-table input {
+    width: 100%;
+    padding: 0.3rem 0.45rem;
+    border: 1px solid #c9d0da;
+    border-radius: 6px;
+    font-size: 0.85rem;
+  }
+  .ms-btn-remove {
+    padding: 0.25rem 0.55rem;
+    border-radius: 6px;
+    border: 1px solid #c9d0da;
+    background: #fff;
+    color: var(--error);
+    cursor: pointer;
+    font-size: 0.8rem;
+  }
+  #msConfigError {
+    display: none;
+    grid-column: 1 / -1;
+    padding: 0.55rem 0.75rem;
+    border-radius: 7px;
+    border: 1px solid var(--error-border);
+    background: var(--error-bg);
+    color: var(--error);
+    font-family: ui-sans-serif, system-ui, sans-serif;
+    font-size: 0.85rem;
+  }
+  #msConfigError.show { display: block; }
 </style>
 </head>
 <body>
@@ -1095,7 +1155,7 @@ PAGE = r"""
   <h1>Decision Agent demos</h1>
   <p class="subtitle">Shared parameters · switch between steppable, static, and sticky views</p>
 
-  <div class="panel">
+  <div class="panel" id="sharedParamsPanel">
     <div class="panel-label">
       <span>Main parameters</span>
       <button type="button" class="secondary" id="btnResetDefaults">Reset to default</button>
@@ -1140,11 +1200,70 @@ PAGE = r"""
     </div>
   </div>
 
+  <div class="panel hidden" id="multiStickyParamsPanel">
+    <div class="panel-label">
+      <span>Multi-Sticky parameters</span>
+      <button type="button" class="secondary" id="btnMsResetDefaults">Reset to default</button>
+    </div>
+    <div class="params">
+      <label>Discount factor (k)
+        <input type="number" id="msDiscountFactor" value="0.6" min="0" step="0.05"/>
+      </label>
+      <label>Agent horizon
+        <input type="number" id="msHorizon" value="10" min="1" step="1"/>
+      </label>
+      <label>Max steps
+        <input type="number" id="msMaxSteps" value="50" min="1" step="1" placeholder="blank = none"/>
+      </label>
+      <label>Vision
+        <div class="vision-toggle">
+          <button type="button" id="msVisionShort" data-v="short">Short</button>
+          <button type="button" id="msVisionLong" data-v="long" class="active">Long</button>
+        </div>
+      </label>
+      <label>Learn stickiness
+        <div class="vision-toggle">
+          <button type="button" id="msLearnOff">Off</button>
+          <button type="button" id="msLearnOn" class="active">On</button>
+        </div>
+      </label>
+      <label>Prior α
+        <input type="number" id="msPriorAlpha" value="1" min="0.01" step="0.1"/>
+      </label>
+      <label>Prior β
+        <input type="number" id="msPriorBeta" value="1" min="0.01" step="0.1"/>
+      </label>
+      <span id="msPriorMean" style="align-self:flex-end;padding-bottom:0.35rem;color:var(--muted);font-size:0.85rem;font-family:ui-sans-serif,system-ui,sans-serif;">
+        prior ŝ=0.500
+      </span>
+      <div class="ms-decisions-wrap">
+        <div class="ms-decisions-header">
+          <span>Parallel decisions (SS delay is fixed at 0h; all share one Beta belief)</span>
+          <button type="button" class="secondary" id="btnMsAddDecision">+ Add decision</button>
+        </div>
+        <table class="ms-decisions-table">
+          <thead>
+            <tr>
+              <th>Decision name</th>
+              <th>SS value</th>
+              <th>LL value</th>
+              <th>LL delay (h)</th>
+              <th style="width:68px;"></th>
+            </tr>
+          </thead>
+          <tbody id="msDecisionsBody"></tbody>
+        </table>
+      </div>
+      <div id="msConfigError" role="alert"></div>
+    </div>
+  </div>
+
   <div class="tabs">
     <button type="button" data-section="steppable" class="active">Steppable</button>
     <button type="button" data-section="nonsteppable">Non-steppable</button>
     <button type="button" data-section="sticky">Sticky</button>
     <button type="button" data-section="scan">Scan</button>
+    <button type="button" data-section="multi_sticky">Multi-Sticky</button>
   </div>
 
   <div class="panel">
@@ -1246,6 +1365,20 @@ PAGE = r"""
         </label>
       </div>
       <span id="scanHint" style="color:var(--muted);">Uses top reward / k / horizon; strength sliders filter the plot only; click a row for prior Beta(α, β)</span>
+    </div>
+    <div id="chromeMultiSticky" class="chrome hidden">
+      <button type="button" class="secondary" id="btnMsReset">Reset</button>
+      <button type="button" class="secondary" id="btnMsStepBack">Step back</button>
+      <button type="button" class="action" id="btnMsStep">Step</button>
+      <label style="min-width:96px;" title="How many days one click runs">
+        Days / click
+        <input type="number" id="msStepBurst" value="1" min="1" max="200" step="1"/>
+      </label>
+      <label style="min-width:110px;" title="Pause between days while a multi-day click plays out">
+        Delay (ms)
+        <input type="number" id="msStepDelayMs" value="120" min="0" max="5000" step="10"/>
+      </label>
+      <span id="msStepHint" style="color:var(--muted);">Step commits all parallel decisions for the current day and updates the shared Beta belief</span>
     </div>
 
     <div id="singleView">
@@ -1488,10 +1621,14 @@ function setSection(name) {
   document.querySelectorAll(".tabs button").forEach((b) => {
     b.classList.toggle("active", b.dataset.section === name);
   });
+  const isMs = name === "multi_sticky";
+  document.getElementById("sharedParamsPanel").classList.toggle("hidden", isMs);
+  document.getElementById("multiStickyParamsPanel").classList.toggle("hidden", !isMs);
   document.getElementById("chromeSteppable").classList.toggle("hidden", name !== "steppable");
   document.getElementById("chromeNon").classList.toggle("hidden", name !== "nonsteppable");
   document.getElementById("chromeSticky").classList.toggle("hidden", name !== "sticky");
   chromeScanEl.classList.toggle("hidden", name !== "scan");
+  document.getElementById("chromeMultiSticky").classList.toggle("hidden", !isMs);
   syncViewPanes();
   refresh();
 }
@@ -2050,6 +2187,10 @@ async function refreshStickySailsOnly() {
 
 async function refresh() {
   try {
+    if (section === "multi_sticky") {
+      await loadMultiStickyFrame();
+      return;
+    }
     if (section === "scan") {
       await runScan();
       return;
@@ -2295,6 +2436,246 @@ btnStepBack.addEventListener("click", async () => {
     draw(await res.json());
   } catch (err) {
     metaEl.textContent = "Step back failed: " + err;
+  }
+});
+
+// === Multi-Sticky module controller ===
+let msInitialized = false;
+let msVision = "long";
+let msLearn = true;
+let msFinished = false;
+let msStepping = false;
+let msConfigTimer = null;
+
+const msDiscountEl = document.getElementById("msDiscountFactor");
+const msHorizonEl = document.getElementById("msHorizon");
+const msMaxStepsEl = document.getElementById("msMaxSteps");
+const msVisionShortBtn = document.getElementById("msVisionShort");
+const msVisionLongBtn = document.getElementById("msVisionLong");
+const msLearnOffBtn = document.getElementById("msLearnOff");
+const msLearnOnBtn = document.getElementById("msLearnOn");
+const msPriorAlphaEl = document.getElementById("msPriorAlpha");
+const msPriorBetaEl = document.getElementById("msPriorBeta");
+const msPriorMeanEl = document.getElementById("msPriorMean");
+const msDecisionsBody = document.getElementById("msDecisionsBody");
+const msConfigErrorEl = document.getElementById("msConfigError");
+const btnMsAddDecision = document.getElementById("btnMsAddDecision");
+const btnMsResetDefaults = document.getElementById("btnMsResetDefaults");
+const btnMsReset = document.getElementById("btnMsReset");
+const btnMsStepBack = document.getElementById("btnMsStepBack");
+const btnMsStep = document.getElementById("btnMsStep");
+const msStepBurstEl = document.getElementById("msStepBurst");
+const msStepDelayMsEl = document.getElementById("msStepDelayMs");
+
+function showMsError(msg) {
+  if (msg) {
+    msConfigErrorEl.textContent = msg;
+    msConfigErrorEl.classList.add("show");
+  } else {
+    msConfigErrorEl.textContent = "";
+    msConfigErrorEl.classList.remove("show");
+  }
+}
+
+function updateMsPriorMeanLabel() {
+  const a = parseFloat(msPriorAlphaEl.value);
+  const b = parseFloat(msPriorBetaEl.value);
+  if (Number.isFinite(a) && Number.isFinite(b) && a > 0 && b > 0) {
+    const mean = a / (a + b);
+    msPriorMeanEl.textContent = `prior ŝ=${mean.toFixed(3)}`;
+  } else {
+    msPriorMeanEl.textContent = "prior ŝ=—";
+  }
+}
+
+function renderMsDecisionsTable(decisions) {
+  msDecisionsBody.innerHTML = "";
+  decisions.forEach((d) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td><input type="text" class="ms-d-id" value="${String(d.id).replace(/"/g, "&quot;")}"/></td>
+      <td><input type="number" class="ms-d-ss" value="${d.ss_value}" min="0" step="0.5"/></td>
+      <td><input type="number" class="ms-d-ll" value="${d.ll_value}" min="0" step="0.5"/></td>
+      <td><input type="number" class="ms-d-delay" value="${d.ll_delay}" min="0" step="1"/></td>
+      <td><button type="button" class="ms-btn-remove" ${decisions.length <= 1 ? "disabled" : ""}>Remove</button></td>
+    `;
+    tr.querySelectorAll("input").forEach((inp) => {
+      inp.addEventListener("input", scheduleMsConfig);
+    });
+    tr.querySelector(".ms-btn-remove").addEventListener("click", () => {
+      tr.remove();
+      scheduleMsConfig();
+    });
+    msDecisionsBody.appendChild(tr);
+  });
+}
+
+function applyMsConfigToForm(cfg) {
+  msDiscountEl.value = cfg.discount_factor;
+  msHorizonEl.value = cfg.horizon == null ? "" : cfg.horizon;
+  msMaxStepsEl.value = cfg.max_steps == null ? "" : cfg.max_steps;
+  msVision = cfg.vision || "long";
+  msVisionShortBtn.classList.toggle("active", msVision === "short");
+  msVisionLongBtn.classList.toggle("active", msVision === "long");
+  msLearn = !!cfg.learn_stickiness;
+  msLearnOffBtn.classList.toggle("active", !msLearn);
+  msLearnOnBtn.classList.toggle("active", msLearn);
+  msPriorAlphaEl.value = cfg.prior_alpha;
+  msPriorBetaEl.value = cfg.prior_beta;
+  updateMsPriorMeanLabel();
+  renderMsDecisionsTable(cfg.decisions || []);
+}
+
+function readMsConfigFromForm() {
+  const rows = Array.from(msDecisionsBody.querySelectorAll("tr"));
+  const decisions = rows.map((tr) => ({
+    id: tr.querySelector(".ms-d-id").value.trim(),
+    ss_value: parseFloat(tr.querySelector(".ms-d-ss").value),
+    ll_value: parseFloat(tr.querySelector(".ms-d-ll").value),
+    ll_delay: parseInt(tr.querySelector(".ms-d-delay").value, 10),
+  }));
+  return {
+    discount_factor: parseFloat(msDiscountEl.value),
+    horizon: msHorizonEl.value.trim() === "" ? null : parseInt(msHorizonEl.value, 10),
+    max_steps: msMaxStepsEl.value.trim() === "" ? null : parseInt(msMaxStepsEl.value, 10),
+    vision: msVision,
+    learn_stickiness: msLearn,
+    prior_alpha: parseFloat(msPriorAlphaEl.value),
+    prior_beta: parseFloat(msPriorBetaEl.value),
+    decisions,
+  };
+}
+
+function drawMultiSticky(payload) {
+  msFinished = !!payload.finished;
+  btnMsStep.disabled = msFinished;
+  btnMsStepBack.disabled = (payload.day || 0) <= 0;
+  metaEl.textContent = payload.meta || "";
+  Plotly.react(
+    "chart",
+    payload.traces,
+    payload.layout,
+    { responsive: true, displaylogo: false }
+  );
+}
+
+async function loadMultiStickyFrame() {
+  const payload = await fetchJson("/api/multi_sticky/frame");
+  if (!msInitialized && payload.config) {
+    applyMsConfigToForm(payload.config);
+    msInitialized = true;
+  }
+  drawMultiSticky(payload);
+}
+
+async function pushMsConfig() {
+  updateMsPriorMeanLabel();
+  const cfg = readMsConfigFromForm();
+  const res = await fetch("/api/multi_sticky/config", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(cfg),
+  });
+  const payload = await res.json();
+  if (!res.ok) {
+    showMsError(payload.error || "Invalid Multi-Sticky configuration");
+    return;
+  }
+  showMsError("");
+  drawMultiSticky(payload);
+}
+
+function scheduleMsConfig() {
+  clearTimeout(msConfigTimer);
+  msConfigTimer = setTimeout(() => {
+    pushMsConfig().catch((err) => showMsError(String(err)));
+  }, 60);
+}
+
+[msDiscountEl, msHorizonEl, msMaxStepsEl, msPriorAlphaEl, msPriorBetaEl].forEach((el) => {
+  el.addEventListener("input", scheduleMsConfig);
+});
+
+msVisionShortBtn.addEventListener("click", () => {
+  msVision = "short";
+  msVisionShortBtn.classList.add("active");
+  msVisionLongBtn.classList.remove("active");
+  pushMsConfig();
+});
+msVisionLongBtn.addEventListener("click", () => {
+  msVision = "long";
+  msVisionLongBtn.classList.add("active");
+  msVisionShortBtn.classList.remove("active");
+  pushMsConfig();
+});
+msLearnOffBtn.addEventListener("click", () => {
+  msLearn = false;
+  msLearnOffBtn.classList.add("active");
+  msLearnOnBtn.classList.remove("active");
+  pushMsConfig();
+});
+msLearnOnBtn.addEventListener("click", () => {
+  msLearn = true;
+  msLearnOnBtn.classList.add("active");
+  msLearnOffBtn.classList.remove("active");
+  pushMsConfig();
+});
+
+btnMsAddDecision.addEventListener("click", () => {
+  const cur = readMsConfigFromForm();
+  const nextNum = cur.decisions.length + 1;
+  cur.decisions.push({
+    id: `Choice ${nextNum}`,
+    ss_value: 2,
+    ll_value: 20,
+    ll_delay: 12,
+  });
+  renderMsDecisionsTable(cur.decisions);
+  pushMsConfig();
+});
+
+btnMsResetDefaults.addEventListener("click", async () => {
+  const res = await fetch("/api/multi_sticky/config", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reset_defaults: true }),
+  });
+  const payload = await res.json();
+  showMsError("");
+  if (payload.config) applyMsConfigToForm(payload.config);
+  drawMultiSticky(payload);
+});
+
+btnMsReset.addEventListener("click", async () => {
+  const res = await fetch("/api/multi_sticky/reset", { method: "POST" });
+  drawMultiSticky(await res.json());
+});
+
+btnMsStepBack.addEventListener("click", async () => {
+  const res = await fetch("/api/multi_sticky/step_back", { method: "POST" });
+  drawMultiSticky(await res.json());
+});
+
+btnMsStep.addEventListener("click", async () => {
+  if (msStepping || msFinished) return;
+  const burst = clampInt(msStepBurstEl.value, 1, 200, 1);
+  const delayMs = clampInt(msStepDelayMsEl.value, 0, 5000, 120);
+  msStepBurstEl.value = String(burst);
+  msStepDelayMsEl.value = String(delayMs);
+
+  msStepping = true;
+  btnMsStep.disabled = true;
+  try {
+    for (let i = 0; i < burst; i++) {
+      const res = await fetch("/api/multi_sticky/step", { method: "POST" });
+      const payload = await res.json();
+      drawMultiSticky(payload);
+      if (payload.finished) break;
+      if (i + 1 < burst && delayMs > 0) await sleep(delayMs);
+    }
+  } finally {
+    msStepping = false;
+    btnMsStep.disabled = msFinished;
   }
 });
 

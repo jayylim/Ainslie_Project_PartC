@@ -125,4 +125,18 @@ export class StickyHypAgent {
     }
     return [best_action, action_values];
   }
+
+  /** For multiple-decision environments: independent greedy choice per decision. */
+  choose_all_actions(state, environment) {
+    const decision_ids = environment.decision_ids || [];
+    const intents = {};
+    const values_by_decision = {};
+    for (const decision_id of decision_ids) {
+      const view = environment.decision_view(decision_id);
+      const [intent, action_values] = this.choose_action(state, view);
+      intents[decision_id] = intent;
+      values_by_decision[decision_id] = action_values;
+    }
+    return [intents, values_by_decision];
+  }
 }
