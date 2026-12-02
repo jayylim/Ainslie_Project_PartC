@@ -730,6 +730,7 @@ def _scan_frame_from_cache(opts):
     frame["options"] = dict(opts)
     frame["summary"] = summary
     frame["meta"]["finished"] = False
+    frame["meta"]["agent_type"] = opts.get("agent_type", "sticky_step")
     frame["meta"]["n_span"] = _scan_cache.get("n_span")
     frame["meta"]["filter_strength_min"] = strength_min
     frame["meta"]["filter_strength_max"] = strength_max
@@ -770,11 +771,13 @@ def run_sticky_scan(opts=None, *, resimulate=True):
         agent_kwargs["horizon"] = sticky_params.get("horizon") or 10
 
     env_kwargs = {**_build_env_params(_config), "length": None}
+    agent_type = opts.get("agent_type", "sticky_step")
     rows = sticky_scan.build_scan(
         targets,
         n_steps=n_steps,
         agent_kwargs=agent_kwargs,
         env_kwargs=env_kwargs,
+        agent_type=agent_type,
     )
     if rows:
         strengths = [sticky_scan.prior_strength(r) for r in rows]
@@ -810,6 +813,19 @@ def api_scan():
     if request.method == "POST":
         data = request.get_json(force=True, silent=True) or {}
         view_only = bool(data.get("view_only"))
+        if "agent_type" in data and data["agent_type"] is not None:
+            agent_type = str(data["agent_type"])
+            if agent_type not in sticky_scan.VALID_SCAN_AGENTS:
+                return (
+                    jsonify(
+                        {
+                            "ok": False,
+                            "error": f"agent_type must be one of {sticky_scan.VALID_SCAN_AGENTS}",
+                        }
+                    ),
+                    400,
+                )
+            opts["agent_type"] = agent_type
         if "n_steps" in data and data["n_steps"] is not None:
             try:
                 opts["n_steps"] = int(data["n_steps"])
@@ -838,7 +854,10 @@ def api_scan():
             # Row select alone should not resimulate when a cache exists.
             if (
                 not view_only
-                and not any(k in data for k in ("n_steps", "s_min", "s_max", "s_step"))
+                and not any(
+                    k in data
+                    for k in ("agent_type", "n_steps", "s_min", "s_max", "s_step")
+                )
                 and _scan_cache.get("rows") is not None
             ):
                 view_only = True
@@ -1457,6 +1476,14 @@ PAGE = r"""
       </label>
     </div>
     <div id="chromeScan" class="chrome hidden">
+      <label style="min-width:155px;" title="Choose which sticky stepping module to scan">
+        Module
+        <select id="scanAgentType">
+          <option value="sticky_step">Sticky Step (Naive)</option>
+          <option value="soph_sticky_1">Sophisticated 1</option>
+          <option value="soph_sticky_2">Sophisticated 2</option>
+        </select>
+      </label>
       <label style="min-width:100px;" title="Decision days simulated per prior s">
         n_steps
         <input type="number" id="scanNSteps" value="{{ default_scan_n_steps }}" min="1" step="1"/>
@@ -1621,6 +1648,7 @@ const btnScanSummaryClose = document.getElementById("btnScanSummaryClose");
 const scanSummaryDialog = document.getElementById("scanSummaryDialog");
 const scanSummaryBody = document.getElementById("scanSummaryBody");
 const chromeScanEl = document.getElementById("chromeScan");
+const scanAgentTypeEl = document.getElementById("scanAgentType");
 let stepping = false;
 
 function optionalToInput(value) {
@@ -1642,6 +1670,7 @@ function applyDefaultsToForm() {
   stickyStepPriorBetaEl.value = String(DEFAULT_PRIOR_BETA);
   stickyStepTargetMeanEl.value = String(DEFAULT_PRIOR_MEAN);
   syncStickyPriorMeanLabel(DEFAULT_PRIOR_MEAN);
+  scanAgentTypeEl.value = String(DEFAULT_SCAN.agent_type || "sticky_step");
   scanNStepsEl.value = String(DEFAULT_SCAN.n_steps);
   scanSMinEl.value = String(DEFAULT_SCAN.s_min);
   scanSMaxEl.value = String(DEFAULT_SCAN.s_max);
@@ -1803,6 +1832,7 @@ function syncScanStrengthSliderBounds(payload) {
 function currentScanOpts() {
   syncScanStrengthLabel();
   return {
+    agent_type: scanAgentTypeEl.value || "sticky_step",
     n_steps: parseInt(scanNStepsEl.value, 10),
     s_min: parseFloat(scanSMinEl.value),
     s_max: parseFloat(scanSMaxEl.value),
@@ -1879,6 +1909,13 @@ function scheduleScan() {
     });
   }, 80);
 }
+
+scanAgentTypeEl.addEventListener("change", () => {
+  if (section !== "scan") return;
+  runScan().catch((err) => {
+    metaEl.textContent = "Scan failed: " + err;
+  });
+});
 
 function scheduleScanViewFilter() {
   if (section !== "scan") return;
@@ -2142,8 +2179,14 @@ function fillMeta(el, payload) {
         ` N=${m.selected_n ?? "—"}` +
         ` mean s=${Number(m.selected_s).toFixed(4)}`;
     }
+    const agentLabels = {
+      sticky_step: "Sticky Step (Naive)",
+      soph_sticky_1: "Sophisticated 1",
+      soph_sticky_2: "Sophisticated 2",
+    };
+    const agentLabel = agentLabels[m.agent_type] || "Sticky Step (Naive)";
     el.textContent =
-      `scan · steps=${m.n_steps ?? "—"} · points=${m.n_points ?? "—"} · ` +
+      `Scan (${agentLabel}) · steps=${m.n_steps ?? "—"} · points=${m.n_points ?? "—"} · ` +
       `s ∈ [${Number(m.s_min).toFixed(3)}, ${Number(m.s_max).toFixed(3)}] · ` +
       `view N=α+β ∈ [${nLo ?? "—"}, ${nHi ?? "—"}]` +
       priorBit;

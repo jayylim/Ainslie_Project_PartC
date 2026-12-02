@@ -36,6 +36,8 @@ sys.path.insert(0, str(_PKG))
 sys.path.insert(0, str(_PKG / "web_app"))
 
 from agents.agent_configs import sticky_params
+from agents.soph_depth_sticky_agent import SophDepthStickyAgent
+from agents.soph_sticky_agent import SophStickyAgent
 from agents.sticky_agent import StickyHypAgent
 from environments.sticky_timeline import StickyTimelineEnvironment
 from main import env_params
@@ -43,6 +45,7 @@ from prior_from_mean import integers_for_mean
 
 # === Defaults shared with web Scan tab ===
 DEFAULT_SCAN_OPTS = {
+    "agent_type": "sticky_step",
     "n_steps": 60,
     "s_min": 0.5,
     "s_max": 0.99,
@@ -51,6 +54,20 @@ DEFAULT_SCAN_OPTS = {
     "strength_min": 2,
     "strength_max": 200,
 }
+
+VALID_SCAN_AGENTS = ("sticky_step", "soph_sticky_1", "soph_sticky_2")
+
+
+def _make_scan_agent(agent_type, agent_kwargs):
+    if agent_type == "sticky_step":
+        return StickyHypAgent(**agent_kwargs)
+    if agent_type == "soph_sticky_1":
+        return SophStickyAgent(**agent_kwargs)
+    if agent_type == "soph_sticky_2":
+        return SophDepthStickyAgent(**agent_kwargs, depth=2)
+    raise ValueError(
+        f"agent_type must be one of {VALID_SCAN_AGENTS}, got {agent_type!r}"
+    )
 
 # === Scan knobs (CLI / script entrypoint) ===
 n_steps = 200          # decision days per prior s
@@ -116,19 +133,20 @@ class Trajectory:
     stuck: list  # None on first day, then 0/1
 
 
-def simulate(s, *, n_steps, agent_kwargs, env_kwargs):
+def simulate(s, *, n_steps, agent_kwargs, env_kwargs, agent_type="sticky_step"):
     alpha, beta, achieved = integers_for_mean(s)
     environment = StickyTimelineEnvironment(
         **env_kwargs,
         prior_alpha=alpha,
         prior_beta=beta,
     )
-    agent = StickyHypAgent(
-        **{
+    agent = _make_scan_agent(
+        agent_type,
+        {
             **agent_kwargs,
             "perceived_s": achieved,
             "learn_stickiness": True,
-        }
+        },
     )
     state = environment.reset()
     traj = Trajectory(
@@ -409,11 +427,16 @@ def build_scan(
     n_steps,
     agent_kwargs,
     env_kwargs,
+    agent_type="sticky_step",
 ):
     rows = []
     for s in s_values:
         traj = simulate(
-            s, n_steps=n_steps, agent_kwargs=agent_kwargs, env_kwargs=env_kwargs
+            s,
+            n_steps=n_steps,
+            agent_kwargs=agent_kwargs,
+            env_kwargs=env_kwargs,
+            agent_type=agent_type,
         )
         cls = classify(traj)
         rows.append(

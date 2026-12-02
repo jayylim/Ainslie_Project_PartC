@@ -632,6 +632,7 @@ function scanFrameFromCache(opts) {
   frame.options = { ...opts };
   frame.summary = summary;
   frame.meta.finished = false;
+  frame.meta.agent_type = opts.agent_type || "sticky_step";
   frame.meta.n_span = _scan_cache.n_span;
   frame.meta.filter_strength_min = strength_min;
   frame.meta.filter_strength_max = strength_max;
@@ -667,10 +668,12 @@ export function runStickyScan(opts = null, { resimulate = true } = {}) {
     agent_kwargs.horizon = 10;
   }
   const env_kwargs = { ...buildEnvParams(_config), length: null };
+  const agent_type = next.agent_type || "sticky_step";
   const rows = sticky_scan.build_scan(targets, {
     n_steps,
     agent_kwargs,
     env_kwargs,
+    agent_type,
   });
   const n_span = rows.length
     ? (() => {
@@ -698,6 +701,15 @@ export function apiScan(data = null) {
   let view_only = false;
   if (data && typeof data === "object") {
     view_only = Boolean(data.view_only);
+    if ("agent_type" in data && data.agent_type != null) {
+      const agent_type = String(data.agent_type);
+      if (!sticky_scan.VALID_SCAN_AGENTS.includes(agent_type)) {
+        return jsonError(
+          `agent_type must be one of ${sticky_scan.VALID_SCAN_AGENTS.join(", ")}`
+        );
+      }
+      opts.agent_type = agent_type;
+    }
     if ("n_steps" in data && data.n_steps != null) {
       const n = Math.trunc(Number(data.n_steps));
       if (!Number.isFinite(n)) return jsonError("n_steps must be an integer");
@@ -725,7 +737,7 @@ export function apiScan(data = null) {
       }
       if (
         !view_only &&
-        !["n_steps", "s_min", "s_max", "s_step"].some((k) => k in data) &&
+        !["agent_type", "n_steps", "s_min", "s_max", "s_step"].some((k) => k in data) &&
         _scan_cache.rows != null
       ) {
         view_only = true;

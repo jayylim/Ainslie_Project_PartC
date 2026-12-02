@@ -511,6 +511,13 @@
       </label>
     </div>
     <div id="chromeScan" class="chrome hidden">
+      <label style="min-width:155px;" title="Choose which sticky stepping module to scan">Module
+        <select id="scanAgentType">
+          <option value="sticky_step">Sticky Step (Naive)</option>
+          <option value="soph_sticky_1">Sophisticated 1</option>
+          <option value="soph_sticky_2">Sophisticated 2</option>
+        </select>
+      </label>
       <label style="min-width:96px;">Steps
         <input type="number" id="scanNSteps" value="60" min="1" step="1"/>
       </label>

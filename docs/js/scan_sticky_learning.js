@@ -9,9 +9,13 @@
 
 import { integers_for_mean } from "./prior_from_mean.js";
 import { StickyHypAgent } from "./sticky_agent.js";
+import { SophStickyAgent, SophDepthStickyAgent } from "./soph_sticky_agent.js";
 import { StickyTimelineEnvironment } from "./sticky_timeline.js";
 
+export const VALID_SCAN_AGENTS = ["sticky_step", "soph_sticky_1", "soph_sticky_2"];
+
 export const DEFAULT_SCAN_OPTS = {
+  agent_type: "sticky_step",
   n_steps: 60,
   s_min: 0.5,
   s_max: 0.99,
@@ -19,6 +23,17 @@ export const DEFAULT_SCAN_OPTS = {
   strength_min: 2,
   strength_max: 200,
 };
+
+function makeScanAgent(agent_type, agent_kwargs) {
+  if (agent_type === "sticky_step") return new StickyHypAgent(agent_kwargs);
+  if (agent_type === "soph_sticky_1") return new SophStickyAgent(agent_kwargs);
+  if (agent_type === "soph_sticky_2") {
+    return new SophDepthStickyAgent({ ...agent_kwargs, depth: 2 });
+  }
+  throw new Error(
+    `agent_type must be one of ${VALID_SCAN_AGENTS.join(", ")}, got ${agent_type}`
+  );
+}
 
 export function prior_strength(row) {
   return Math.trunc(row.alpha) + Math.trunc(row.beta);
@@ -38,14 +53,17 @@ export function filter_rows_by_strength(rows, strength_min = null, strength_max 
   });
 }
 
-export function simulate(s, { n_steps, agent_kwargs, env_kwargs }) {
+export function simulate(
+  s,
+  { n_steps, agent_kwargs, env_kwargs, agent_type = "sticky_step" }
+) {
   const [alpha, beta, achieved] = integers_for_mean(s);
   const environment = new StickyTimelineEnvironment({
     ...env_kwargs,
     prior_alpha: alpha,
     prior_beta: beta,
   });
-  const agent = new StickyHypAgent({
+  const agent = makeScanAgent(agent_type, {
     ...agent_kwargs,
     perceived_s: achieved,
     learn_stickiness: true,
@@ -243,10 +261,13 @@ export function unique_s_targets(s_min, s_max, s_step) {
   return unique;
 }
 
-export function build_scan(s_values, { n_steps, agent_kwargs, env_kwargs }) {
+export function build_scan(
+  s_values,
+  { n_steps, agent_kwargs, env_kwargs, agent_type = "sticky_step" }
+) {
   const rows = [];
   for (const s of s_values) {
-    const traj = simulate(s, { n_steps, agent_kwargs, env_kwargs });
+    const traj = simulate(s, { n_steps, agent_kwargs, env_kwargs, agent_type });
     const cls = classify(traj);
     rows.push({
       s: traj.s0,

@@ -106,6 +106,7 @@ const stepHint = document.getElementById("stepHint");
 const chromeSteppable = document.getElementById("chromeSteppable");
 const chromeSticky = document.getElementById("chromeSticky");
 const chromeScan = document.getElementById("chromeScan");
+const scanAgentTypeEl = document.getElementById("scanAgentType");
 const scanNStepsEl = document.getElementById("scanNSteps");
 const scanSMinEl = document.getElementById("scanSMin");
 const scanSMaxEl = document.getElementById("scanSMax");
@@ -522,8 +523,14 @@ function fillMeta(el, payload) {
         ` N=${m.selected_n ?? "—"}` +
         ` mean s=${Number(m.selected_s).toFixed(4)}`;
     }
+    const agentLabels = {
+      sticky_step: "Sticky Step (Naive)",
+      soph_sticky_1: "Sophisticated 1",
+      soph_sticky_2: "Sophisticated 2",
+    };
+    const agentLabel = agentLabels[m.agent_type] || "Sticky Step (Naive)";
     el.textContent =
-      `scan · steps=${m.n_steps ?? "—"} · points=${m.n_points ?? "—"} · ` +
+      `Scan (${agentLabel}) · steps=${m.n_steps ?? "—"} · points=${m.n_points ?? "—"} · ` +
       `s ∈ [${Number(m.s_min).toFixed(3)}, ${Number(m.s_max).toFixed(3)}] · ` +
       `view N=α+β ∈ [${nLo ?? "—"}, ${nHi ?? "—"}]` +
       priorBit;
@@ -823,6 +830,7 @@ function syncScanStrengthSliderBounds(payload) {
 function currentScanOpts() {
   syncScanStrengthLabel();
   return {
+    agent_type: scanAgentTypeEl.value || "sticky_step",
     n_steps: parseInt(scanNStepsEl.value, 10),
     s_min: parseFloat(scanSMinEl.value),
     s_max: parseFloat(scanSMaxEl.value),
@@ -986,6 +994,13 @@ function scheduleConfig() {
   el.addEventListener("input", scheduleConfig);
 });
 
+scanAgentTypeEl.addEventListener("change", () => {
+  if (demo !== "scan") return;
+  runScan().catch((err) => {
+    metaEl.textContent = "Scan failed: " + err;
+  });
+});
+
 [scanNStepsEl, scanSMinEl, scanSMaxEl, scanSStepEl].forEach((el) => {
   el.addEventListener("change", scheduleScan);
   el.addEventListener("keydown", (ev) => {
@@ -1101,6 +1116,7 @@ btnResetDefaults.addEventListener("click", async () => {
     if (isStickyStepDemo(demo)) {
       await pushStickyOptions();
     } else if (demo === "scan") {
+      scanAgentTypeEl.value = String(DEFAULT_SCAN.agent_type || "sticky_step");
       scanNStepsEl.value = String(DEFAULT_SCAN.n_steps);
       scanSMinEl.value = String(DEFAULT_SCAN.s_min);
       scanSMaxEl.value = String(DEFAULT_SCAN.s_max);
