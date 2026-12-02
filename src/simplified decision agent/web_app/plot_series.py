@@ -1077,6 +1077,289 @@ def sticky_step_frame(agent, environment, state, *, day=None, last_info=None):
     }
 
 
+def soph_sticky_step_frame(
+    agent, environment, state, *, depth=1, day=None, last_info=None
+):
+    """
+    Stepped sophisticated sticky sails + Beta posterior (depth 1 or depth 2).
+
+    Displays anticipated stickiness values and anticipated future preferences
+    (including whether each anticipated preference is a stick or switch) clearly
+    in the figure title, legend, and metadata — minimising figure annotations.
+    """
+    beta_belief = getattr(environment, "beta_belief", None)
+    if beta_belief is None:
+        raise ValueError("soph_sticky_step_frame requires environment.beta_belief")
+
+    ss_events, ll_events = sticky_outcome_events(agent, environment, state)
+    n = agent.get_horizon(state, environment)
+    s_hat = environment.s_hat()
+    perceived_s = agent.perceived_stickiness(environment)
+    prior_mean = beta_belief.prior_mean()
+    learn = bool(agent.learn_stickiness)
+    intent, action_values = agent.choose_action(state, environment)
+    anticipated = agent.anticipated_trajectory(state, intent, environment)
+    ant_steps = anticipated["steps"]
+    s_tomorrow = anticipated["s_tomorrow"]
+    s_tail = anticipated["s_tail"]
+
+    # --- Left: sails ---
+    sail_traces = []
+    shapes = []
+    y_max = 0.0
+
+    n_sails = len(ll_events)
+    for i, (delay, reward) in enumerate(ll_events):
+        decision_t = ss_events[i][0]
+        traces_i, shapes_i, peak = _ll_sail_trace(
+            agent,
+            delay,
+            reward,
+            decision_t,
+            sail_color=fade(COLORS["resist_sail"], i, n_sails),
+            label="resist" if i == 0 else None,
+            show_legend=(i == 0),
+        )
+        sail_traces.extend(traces_i)
+        shapes.extend(shapes_i)
+        y_max = max(y_max, peak)
+
+    ss_traces, ss_ymax = _ss_sail_traces(agent, ss_events)
+    sail_traces.extend(ss_traces)
+    y_max = max(y_max, ss_ymax)
+
+    agg_traces, agg_ymax = _aggregate_traces(action_values, intent)
+    sail_traces.extend(agg_traces)
+    y_max = max(y_max, agg_ymax)
+
+    _assign_axes(sail_traces, xaxis="x", yaxis="y")
+    shapes = _shapes_on_subplot(shapes, xref="x", yref="y")
+
+    interval = environment.decision_interval
+    horizon_days = agent.horizon if agent.horizon is not None else n
+    x_max = horizon_days * interval
+    pad_x = max(8, x_max * 0.12)
+    xticks, xticklabels = _hour_xticks(x_max)
+
+    # --- Right: Beta posterior ---
+    xs, dens = beta_belief.pdf_grid(n=251)
+    y_top = max(dens) if dens else 1.0
+    y_line_top = y_top * 1.15 if y_top else 1.0
+    marker_s = perceived_s if learn else prior_mean
+    marker_name = (
+        f"Perceived stickiness = {marker_s:.3f}"
+        if learn
+        else f"Fixed stickiness = {prior_mean:.3f}"
+    )
+    belief_traces = [
+        {
+            "type": "scatter",
+            "mode": "lines",
+            "x": xs,
+            "y": dens,
+            "line": {"color": COLORS["belief"], "width": 2.0},
+            "fill": "tozeroy",
+            "fillcolor": "rgba(44,160,44,0.18)",
+            "name": "Beta posterior",
+            "xaxis": "x2",
+            "yaxis": "y2",
+            "hovertemplate": "Stickiness = %{x:.3f}<br>Density = %{y:.3f}<extra></extra>",
+        },
+        {
+            "type": "scatter",
+            "mode": "lines",
+            "x": [marker_s, marker_s],
+            "y": [0.0, y_line_top],
+            "line": {"color": COLORS["perceived_s"], "width": 1.8},
+            "name": marker_name,
+            "xaxis": "x2",
+            "yaxis": "y2",
+            "hoverinfo": "skip",
+        },
+    ]
+
+    if learn:
+        belief_traces.append(
+            {
+                "type": "scatter",
+                "mode": "lines",
+                "x": [s_tomorrow, s_tomorrow],
+                "y": [0.0, y_line_top],
+                "line": {"color": "#6a3d9a", "width": 1.8, "dash": "dash"},
+                "name": f"Anticipated stickiness tomorrow = {s_tomorrow:.3f}",
+                "xaxis": "x2",
+                "yaxis": "y2",
+                "hoverinfo": "skip",
+            }
+        )
+        belief_traces.append(
+            {
+                "type": "scatter",
+                "mode": "lines",
+                "x": [s_tail, s_tail],
+                "y": [0.0, y_line_top],
+                "line": {"color": "#1f78b4", "width": 1.6, "dash": "dot"},
+                "name": f"Anticipated tail stickiness = {s_tail:.3f}",
+                "xaxis": "x2",
+                "yaxis": "y2",
+                "hoverinfo": "skip",
+            }
+        )
+
+    day_bit = f"Day {day}  |  " if day is not None else ""
+
+    last_realized = last_info.get("realized") if last_info else None
+    last_stuck = last_info.get("stuck") if last_info else None
+    last_intent = last_info.get("intent") if last_info else None
+
+    if last_realized is None:
+        vs_prior_html = ""
+        vs_prior_label = None
+    else:
+        vs_prior = intent == last_realized
+        vs_prior_label = "stick" if vs_prior else "switch"
+        vs_prior_html = f" ({vs_prior_label})"
+
+    if last_realized is None:
+        last_action_html = "Last action: none"
+        last_action_label = None
+    elif last_stuck is None:
+        last_action_html = f"Last action: <b>{last_realized}</b>"
+        last_action_label = str(last_realized)
+    else:
+        choice_kind = "stick" if last_stuck else "switch"
+        last_action_html = f"Last action: <b>{last_realized}</b> ({choice_kind})"
+        last_action_label = f"{last_realized} ({choice_kind})"
+
+    if learn:
+        s_line = f"Perceived stickiness = {perceived_s:.3f} (learning on)"
+    else:
+        s_line = f"Fixed stickiness = {prior_mean:.3f} (learning off)"
+
+    title_lines = [
+        f"Sophisticated {depth}  |  {day_bit}{s_line}",
+        f"Horizon = {n}  |  <b>Today's preference: {intent}{vs_prior_html}</b>  |  {last_action_html}",
+    ]
+    if ant_steps:
+        step1 = ant_steps[0]
+        if depth == 1:
+            title_lines.append(
+                f"Anticipated tomorrow: <b>{step1['preference']} ({step1['transition']})</b>  |  "
+                f"Anticipated stickiness tomorrow = {step1['anticipated_stickiness_before']:.3f}  |  "
+                f"Anticipated tail stickiness = {s_tail:.3f}"
+            )
+        else:
+            title_lines.append(
+                f"Anticipated tomorrow: <b>{step1['preference']} ({step1['transition']})</b>  |  "
+                f"Anticipated stickiness tomorrow = {step1['anticipated_stickiness_before']:.3f}"
+            )
+            if len(ant_steps) >= 2:
+                step2 = ant_steps[1]
+                title_lines.append(
+                    f"Anticipated in 2 days: <b>{step2['preference']} ({step2['transition']})</b>  |  "
+                    f"Anticipated stickiness in 2 days = {step2['anticipated_stickiness_before']:.3f}  |  "
+                    f"Anticipated tail stickiness = {s_tail:.3f}"
+                )
+
+    title = {
+        "text": "<br>".join(title_lines),
+        "font": {"size": 14, "color": "#1a1d23"},
+    }
+
+    sails_domain = [0.0, 0.66]
+    belief_domain = [0.72, 1.0]
+    belief_title = (
+        f"Beta Distribution<br>"
+        f"alpha = {beta_belief.alpha:.1f} | beta = {beta_belief.beta:.1f}<br>"
+        f"sticks = {beta_belief.n_stick()} | switches = {beta_belief.n_switch()}"
+    )
+
+    meta = {
+        "depth": depth,
+        "day": day,
+        "horizon": n,
+        "choice": intent,
+        "vs_prior": vs_prior_label,
+        "action_values": action_values,
+        "ll_ss_gap": action_values["resist"] - action_values["dessert"],
+        "perceived_s": perceived_s,
+        "s_hat": s_hat,
+        "prior_mean": prior_mean,
+        "prior_alpha": beta_belief.alpha0,
+        "prior_beta": beta_belief.beta0,
+        "learn_stickiness": learn,
+        "alpha": beta_belief.alpha,
+        "beta": beta_belief.beta,
+        "n_stick": beta_belief.n_stick(),
+        "n_switch": beta_belief.n_switch(),
+        "last_action_label": last_action_label,
+        "anticipated": anticipated,
+    }
+    if last_info:
+        meta["last_intent"] = last_intent
+        meta["last_realized"] = last_realized
+        meta["last_stuck"] = last_stuck
+
+    top_margin = 118 if depth == 1 else 138
+    return {
+        "kind": "soph_sticky_step",
+        "traces": sail_traces + belief_traces,
+        "layout": {
+            "title": title,
+            "xaxis": {
+                "title": "Hours from now",
+                "domain": sails_domain,
+                "range": [-pad_x, x_max + pad_x],
+                "tickvals": xticks,
+                "ticktext": xticklabels,
+                "anchor": "y",
+            },
+            "yaxis": {
+                "title": "Perceived value",
+                "domain": [0.0, 0.86],
+                "range": [0, y_max * 1.25 if y_max else 1],
+                "anchor": "x",
+            },
+            "xaxis2": {
+                "title": "Stickiness",
+                "domain": belief_domain,
+                "range": [0.0, 1.0],
+                "anchor": "y2",
+            },
+            "yaxis2": {
+                "title": "Density",
+                "domain": [0.0, 0.86],
+                "range": [0.0, y_line_top],
+                "anchor": "x2",
+            },
+            "annotations": [
+                {
+                    "x": 0.5 * (belief_domain[0] + belief_domain[1]),
+                    "y": 0.98,
+                    "xref": "paper",
+                    "yref": "paper",
+                    "text": belief_title,
+                    "showarrow": False,
+                    "font": {"size": 12, "color": "#1a1d23"},
+                    "xanchor": "center",
+                    "yanchor": "top",
+                    "align": "center",
+                }
+            ],
+            "shapes": shapes,
+            "legend": {
+                "orientation": "h",
+                "y": -0.18,
+                "x": 0.0,
+                "xref": "paper",
+            },
+            "margin": {"l": 60, "r": 24, "t": top_margin, "b": 100},
+            "height": 720,
+        },
+        "meta": meta,
+    }
+
+
 def aggregate_frame(agent, environment, state):
     """Bundled resist sail + dessert aggregate, matching aggregate_sail.py."""
     action, action_values = agent.choose_action(state, environment)

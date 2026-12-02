@@ -37,7 +37,20 @@ const DEFAULT_LEARN_STICKINESS = true;
 const DEFAULT_PRIOR_ALPHA = 1;
 const DEFAULT_PRIOR_BETA = 1;
 const DEFAULT_PRIOR_MEAN = 0.5;
-const STEPPABLE_DEMOS = new Set(["hyperbolic_ss_ll", "sticky_step"]);
+const STEPPABLE_DEMOS = new Set([
+  "hyperbolic_ss_ll",
+  "sticky_step",
+  "soph_sticky_1",
+  "soph_sticky_2",
+]);
+
+function isStickyStepDemo(d) {
+  return (
+    d === "sticky_step" ||
+    d === "soph_sticky_1" ||
+    d === "soph_sticky_2"
+  );
+}
 
 let vision = DEFAULT_VISION;
 let learnStickiness = !!DEFAULT_LEARN_STICKINESS;
@@ -160,9 +173,9 @@ function syncChrome() {
   chromeSticky.classList.toggle("hidden", !sticky);
   chromeScan.classList.toggle("hidden", !scan);
   document.getElementById("chromeMultiSticky").classList.toggle("hidden", !isMs);
-  stickyStepOptsEl.classList.toggle("hidden", demo !== "sticky_step");
+  stickyStepOptsEl.classList.toggle("hidden", !isStickyStepDemo(demo));
   btnStepBack.classList.toggle("hidden", demo !== "hyperbolic_ss_ll");
-  if (demo === "sticky_step") {
+  if (isStickyStepDemo(demo)) {
     stepHint.textContent =
       "Step advances one decision day; intent is realized and belief updates from stick/switch choices";
   } else if (demo === "hyperbolic_ss_ll") {
@@ -256,11 +269,12 @@ async function setDemo(name) {
   btnStep.disabled = false;
   try {
     await pushConfig();
-    if (demo === "sticky_step") {
+    if (isStickyStepDemo(demo)) {
       await apiFetch("/api/steppable/sticky_options", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          demo,
           learn_stickiness: learnStickiness,
           prior_alpha: clampPositive(
             stickyStepPriorAlphaEl.value,
@@ -275,7 +289,7 @@ async function setDemo(name) {
       const res = await apiFetch("/api/steppable/reset", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ demo: "sticky_step" }),
+        body: JSON.stringify({ demo }),
       });
       if (!res.ok) throw new Error("HTTP " + res.status);
       draw(await res.json());
@@ -371,6 +385,7 @@ async function pushStickyOptions({ normalizeInputs = false } = {}) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
+      demo,
       learn_stickiness: learnStickiness,
       prior_alpha,
       prior_beta,
@@ -386,7 +401,7 @@ async function pushStickyOptions({ normalizeInputs = false } = {}) {
 }
 
 function scheduleStickyOptions() {
-  if (demo !== "sticky_step") return;
+  if (!isStickyStepDemo(demo)) return;
   clearTimeout(stickyOptsTimer);
   stickyOptsTimer = setTimeout(async () => {
     try {
@@ -512,6 +527,54 @@ function fillMeta(el, payload) {
       `s ∈ [${Number(m.s_min).toFixed(3)}, ${Number(m.s_max).toFixed(3)}] · ` +
       `view N=α+β ∈ [${nLo ?? "—"}, ${nHi ?? "—"}]` +
       priorBit;
+  } else if (payload.kind === "soph_sticky_step") {
+    const av = m.action_values || {};
+    const dayBit = m.day != null ? `Day ${m.day} · ` : "";
+    const learnBit = m.learn_stickiness ? "Learning: On" : "Learning: Off";
+    const perc =
+      m.perceived_s != null ? Number(m.perceived_s).toFixed(3) : "—";
+    const priorMean =
+      m.prior_mean != null ? Number(m.prior_mean).toFixed(3) : "—";
+    const vsPriorBit = m.vs_prior ? ` (${m.vs_prior})` : "";
+    let lastBit = "";
+    if (m.last_realized != null) {
+      const stuckBit =
+        m.last_stuck == null ? "" : m.last_stuck ? " (stick)" : " (switch)";
+      lastBit = ` · Last action: ${m.last_realized}${stuckBit}`;
+    }
+    const ant = m.anticipated || {};
+    const steps = ant.steps || [];
+    const antParts = [];
+    if (steps.length >= 1) {
+      const s1 = steps[0];
+      antParts.push(
+        `Anticipated tomorrow: <span class="choice">${s1.preference} (${s1.transition})</span>` +
+          ` · Anticipated stickiness tomorrow = ${Number(s1.anticipated_stickiness_before).toFixed(3)}`
+      );
+    }
+    if (steps.length >= 2) {
+      const s2 = steps[1];
+      antParts.push(
+        `Anticipated in 2 days: <span class="choice">${s2.preference} (${s2.transition})</span>` +
+          ` · Anticipated stickiness in 2 days = ${Number(s2.anticipated_stickiness_before).toFixed(3)}`
+      );
+    }
+    if (ant.s_tail != null) {
+      antParts.push(
+        `Anticipated tail stickiness = ${Number(ant.s_tail).toFixed(3)}`
+      );
+    }
+    const doneBit = m.finished ? " · Finished" : "";
+    el.innerHTML =
+      `Sophisticated ${m.depth ?? 1} · ` +
+      dayBit +
+      `${learnBit} · Perceived stickiness = ${perc} · Prior mean = ${priorMean} · ` +
+      `alpha = ${Number(m.alpha).toFixed(1)}, beta = ${Number(m.beta).toFixed(1)} · ` +
+      `<span class="choice">Today's preference: ${m.choice}${vsPriorBit}</span>` +
+      ` · Dessert value = ${Number(av.dessert).toFixed(4)} · Resist value = ${Number(av.resist).toFixed(4)}` +
+      lastBit +
+      doneBit +
+      (antParts.length ? "<br>" + antParts.join(" · ") : "");
   } else if (payload.kind === "sticky_step") {
     const av = m.action_values || {};
     const dayBit = m.day != null ? `Day ${m.day} · ` : "";
@@ -885,12 +948,12 @@ async function refresh() {
 async function applyConfigAndRefresh() {
   try {
     await pushConfig();
-    if (demo === "sticky_step") {
-      // Keep sticky_step session in sync with reward/agent params.
+    if (isStickyStepDemo(demo)) {
+      // Keep sticky step session in sync with reward/agent params.
       const res = await apiFetch("/api/steppable/reset", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ demo: "sticky_step" }),
+        body: JSON.stringify({ demo }),
       });
       if (!res.ok) throw new Error("HTTP " + res.status);
       draw(await res.json());
@@ -1035,7 +1098,7 @@ btnResetDefaults.addEventListener("click", async () => {
   }
   try {
     await pushConfig();
-    if (demo === "sticky_step") {
+    if (isStickyStepDemo(demo)) {
       await pushStickyOptions();
     } else if (demo === "scan") {
       scanNStepsEl.value = String(DEFAULT_SCAN.n_steps);

@@ -901,6 +901,286 @@ export function sticky_step_frame(agent, environment, state, { day = null, last_
   };
 }
 
+export function soph_sticky_step_frame(
+  agent,
+  environment,
+  state,
+  { depth = 1, day = null, last_info = null } = {}
+) {
+  const beta_belief = environment ? environment.beta_belief : null;
+  if (beta_belief == null) {
+    throw new Error("soph_sticky_step_frame requires environment.beta_belief");
+  }
+
+  const [ss_events, ll_events] = sticky_outcome_events(agent, environment, state);
+  const n = agent.get_horizon(state, environment);
+  const s_hat = environment.s_hat();
+  const perceived_s = agent.perceived_stickiness(environment);
+  const prior_mean = beta_belief.prior_mean();
+  const learn = Boolean(agent.learn_stickiness);
+  const [intent, action_values] = agent.choose_action(state, environment);
+  const anticipated = agent.anticipated_trajectory(state, intent, environment);
+  const ant_steps = anticipated.steps || [];
+  const s_tomorrow = anticipated.s_tomorrow;
+  const s_tail = anticipated.s_tail;
+
+  const sail_traces = [];
+  let shapes = [];
+  let y_max = 0.0;
+
+  const n_sails = ll_events.length;
+  for (let i = 0; i < ll_events.length; i++) {
+    const [delay, reward] = ll_events[i];
+    const decision_t = ss_events[i][0];
+    const [traces_i, shapes_i, peak] = _ll_sail_trace(
+      agent,
+      delay,
+      reward,
+      decision_t,
+      {
+        sail_color: fade(COLORS.resist_sail, i, n_sails),
+        label: i === 0 ? "resist" : null,
+        show_legend: i === 0,
+      }
+    );
+    sail_traces.push(...traces_i);
+    shapes.push(...shapes_i);
+    y_max = Math.max(y_max, peak);
+  }
+
+  const [ss_traces, ss_ymax] = _ss_sail_traces(agent, ss_events);
+  sail_traces.push(...ss_traces);
+  y_max = Math.max(y_max, ss_ymax);
+
+  const [agg_traces, agg_ymax] = _aggregate_traces(action_values, intent);
+  sail_traces.push(...agg_traces);
+  y_max = Math.max(y_max, agg_ymax);
+
+  _assign_axes(sail_traces, "x", "y");
+  shapes = _shapes_on_subplot(shapes, "x", "y");
+
+  const interval = environment.decision_interval;
+  const horizon_days = agent.horizon != null ? agent.horizon : n;
+  const x_max = horizon_days * interval;
+  const pad_x = Math.max(8, x_max * 0.12);
+  const [xticks, xticklabels] = _hour_xticks(x_max);
+
+  const [xs, dens] = beta_belief.pdf_grid(251);
+  const y_top = dens.length ? Math.max(...dens) : 1.0;
+  const y_line_top = y_top ? y_top * 1.15 : 1.0;
+  const marker_s = learn ? perceived_s : prior_mean;
+  const marker_name = learn
+    ? `Perceived stickiness = ${marker_s.toFixed(3)}`
+    : `Fixed stickiness = ${prior_mean.toFixed(3)}`;
+
+  const belief_traces = [
+    {
+      type: "scatter",
+      mode: "lines",
+      x: xs,
+      y: dens,
+      line: { color: COLORS.belief, width: 2.0 },
+      fill: "tozeroy",
+      fillcolor: "rgba(44,160,44,0.18)",
+      name: "Beta posterior",
+      xaxis: "x2",
+      yaxis: "y2",
+      hovertemplate: "Stickiness = %{x:.3f}<br>Density = %{y:.3f}<extra></extra>",
+    },
+    {
+      type: "scatter",
+      mode: "lines",
+      x: [marker_s, marker_s],
+      y: [0.0, y_line_top],
+      line: { color: COLORS.perceived_s, width: 1.8 },
+      name: marker_name,
+      xaxis: "x2",
+      yaxis: "y2",
+      hoverinfo: "skip",
+    },
+  ];
+
+  if (learn) {
+    belief_traces.push(
+      {
+        type: "scatter",
+        mode: "lines",
+        x: [s_tomorrow, s_tomorrow],
+        y: [0.0, y_line_top],
+        line: { color: "#6a3d9a", width: 1.8, dash: "dash" },
+        name: `Anticipated stickiness tomorrow = ${s_tomorrow.toFixed(3)}`,
+        xaxis: "x2",
+        yaxis: "y2",
+        hoverinfo: "skip",
+      },
+      {
+        type: "scatter",
+        mode: "lines",
+        x: [s_tail, s_tail],
+        y: [0.0, y_line_top],
+        line: { color: "#1f78b4", width: 1.6, dash: "dot" },
+        name: `Anticipated tail stickiness = ${s_tail.toFixed(3)}`,
+        xaxis: "x2",
+        yaxis: "y2",
+        hoverinfo: "skip",
+      }
+    );
+  }
+
+  const day_bit = day != null ? `Day ${day}  |  ` : "";
+
+  const last_realized = last_info ? last_info.realized : null;
+  const last_stuck = last_info ? last_info.stuck : null;
+  const last_intent = last_info ? last_info.intent : null;
+
+  let vs_prior_html = "";
+  let vs_prior_label = null;
+  if (last_realized != null) {
+    const vs_prior = intent === last_realized;
+    vs_prior_label = vs_prior ? "stick" : "switch";
+    vs_prior_html = ` (${vs_prior_label})`;
+  }
+
+  let last_action_html = "Last action: none";
+  let last_action_label = null;
+  if (last_realized != null) {
+    if (last_stuck == null) {
+      last_action_html = `Last action: <b>${last_realized}</b>`;
+      last_action_label = String(last_realized);
+    } else {
+      const choice_kind = last_stuck ? "stick" : "switch";
+      last_action_html = `Last action: <b>${last_realized}</b> (${choice_kind})`;
+      last_action_label = `${last_realized} (${choice_kind})`;
+    }
+  }
+
+  const s_line = learn
+    ? `Perceived stickiness = ${perceived_s.toFixed(3)} (learning on)`
+    : `Fixed stickiness = ${prior_mean.toFixed(3)} (learning off)`;
+
+  const title_lines = [
+    `Sophisticated ${depth}  |  ${day_bit}${s_line}`,
+    `Horizon = ${n}  |  <b>Today's preference: ${intent}${vs_prior_html}</b>  |  ${last_action_html}`,
+  ];
+
+  if (ant_steps.length >= 1) {
+    const step1 = ant_steps[0];
+    if (depth === 1) {
+      title_lines.push(
+        `Anticipated tomorrow: <b>${step1.preference} (${step1.transition})</b>  |  ` +
+          `Anticipated stickiness tomorrow = ${step1.anticipated_stickiness_before.toFixed(3)}  |  ` +
+          `Anticipated tail stickiness = ${s_tail.toFixed(3)}`
+      );
+    } else {
+      title_lines.push(
+        `Anticipated tomorrow: <b>${step1.preference} (${step1.transition})</b>  |  ` +
+          `Anticipated stickiness tomorrow = ${step1.anticipated_stickiness_before.toFixed(3)}`
+      );
+      if (ant_steps.length >= 2) {
+        const step2 = ant_steps[1];
+        title_lines.push(
+          `Anticipated in 2 days: <b>${step2.preference} (${step2.transition})</b>  |  ` +
+            `Anticipated stickiness in 2 days = ${step2.anticipated_stickiness_before.toFixed(3)}  |  ` +
+            `Anticipated tail stickiness = ${s_tail.toFixed(3)}`
+        );
+      }
+    }
+  }
+
+  const title = {
+    text: title_lines.join("<br>"),
+    font: { size: 14, color: "#1a1d23" },
+  };
+
+  const sails_domain = [0.0, 0.66];
+  const belief_domain = [0.72, 1.0];
+  const belief_title =
+    `Beta Distribution<br>` +
+    `alpha = ${beta_belief.alpha.toFixed(1)} | beta = ${beta_belief.beta.toFixed(1)}<br>` +
+    `sticks = ${beta_belief.n_stick()} | switches = ${beta_belief.n_switch()}`;
+
+  const meta = {
+    depth,
+    day,
+    horizon: n,
+    choice: intent,
+    vs_prior: vs_prior_label,
+    action_values,
+    ll_ss_gap: action_values.resist - action_values.dessert,
+    perceived_s,
+    s_hat,
+    prior_mean,
+    prior_alpha: beta_belief.alpha0,
+    prior_beta: beta_belief.beta0,
+    learn_stickiness: learn,
+    alpha: beta_belief.alpha,
+    beta: beta_belief.beta,
+    n_stick: beta_belief.n_stick(),
+    n_switch: beta_belief.n_switch(),
+    last_action_label,
+    anticipated,
+  };
+  if (last_info) {
+    meta.last_intent = last_intent;
+    meta.last_realized = last_realized;
+    meta.last_stuck = last_stuck;
+  }
+
+  const top_margin = depth === 1 ? 118 : 138;
+  return {
+    kind: "soph_sticky_step",
+    traces: [...sail_traces, ...belief_traces],
+    layout: {
+      title,
+      xaxis: {
+        title: "Hours from now",
+        domain: sails_domain,
+        range: [-pad_x, x_max + pad_x],
+        tickvals: xticks,
+        ticktext: xticklabels,
+        anchor: "y",
+      },
+      yaxis: {
+        title: "Perceived value",
+        domain: [0.0, 0.86],
+        range: [0, y_max ? y_max * 1.25 : 1],
+        anchor: "x",
+      },
+      xaxis2: {
+        title: "Stickiness",
+        domain: belief_domain,
+        range: [0.0, 1.0],
+        anchor: "y2",
+      },
+      yaxis2: {
+        title: "Density",
+        domain: [0.0, 0.86],
+        range: [0.0, y_line_top],
+        anchor: "x2",
+      },
+      annotations: [
+        {
+          x: 0.5 * (belief_domain[0] + belief_domain[1]),
+          y: 0.98,
+          xref: "paper",
+          yref: "paper",
+          text: belief_title,
+          showarrow: false,
+          font: { size: 12, color: "#1a1d23" },
+          xanchor: "center",
+          yanchor: "top",
+          align: "center",
+        },
+      ],
+      shapes,
+      legend: { orientation: "h", y: -0.18, x: 0.0, xref: "paper" },
+      margin: { l: 60, r: 24, t: top_margin, b: 100 },
+      height: 720,
+    },
+    meta,
+  };
+}
+
 export function aggregate_frame(agent, environment, state) {
   const [action, action_values] = agent.choose_action(state, environment);
   const ss_events = agent.choice_horizon(state, "dessert", environment);

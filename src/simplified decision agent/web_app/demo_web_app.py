@@ -33,6 +33,8 @@ from flask import Flask, jsonify, render_template_string, request
 
 from agents.agent_configs import agent_params, sticky_params
 from agents.hyperbolic import HypAgent
+from agents.soph_depth_sticky_agent import SophDepthStickyAgent
+from agents.soph_sticky_agent import SophStickyAgent
 from agents.sticky_agent import StickyHypAgent
 from environments.sticky_timeline import StickyTimelineEnvironment
 from environments.timeline import TimelineEnvironment
@@ -116,6 +118,22 @@ _sticky_step_opts = {
     "perceived_s": DEFAULT_PRIOR_MEAN,
 }
 _sticky_session = {
+    "environment": None,
+    "agent": None,
+    "state": None,
+    "day": 0,
+    "finished": False,
+    "last_info": None,
+}
+_soph1_session = {
+    "environment": None,
+    "agent": None,
+    "state": None,
+    "day": 0,
+    "finished": False,
+    "last_info": None,
+}
+_soph2_session = {
     "environment": None,
     "agent": None,
     "state": None,
@@ -214,6 +232,8 @@ def rebuild_session(cfg=None):
     reset_hyp_session()
     reset_hyp_ss_ll_session()
     rebuild_sticky_session()
+    rebuild_soph_session(1)
+    rebuild_soph_session(2)
     return _session
 
 
@@ -256,6 +276,37 @@ def rebuild_sticky_session():
         }
     )
     return _sticky_session
+
+
+def _soph_session_for(depth):
+    return _soph1_session if depth == 1 else _soph2_session
+
+
+def rebuild_soph_session(depth):
+    """Rebuild sophisticated sticky env/agent (depth 1 or depth 2)."""
+    _sync_sticky_preset_from_prior()
+    env_kwargs = _build_env_params(_config)
+    env_kwargs["prior_alpha"] = float(_sticky_step_opts["prior_alpha"])
+    env_kwargs["prior_beta"] = float(_sticky_step_opts["prior_beta"])
+    environment = StickyTimelineEnvironment(**env_kwargs)
+    agent_kwargs = _build_sticky_agent_params(_config)
+    if depth == 1:
+        agent = SophStickyAgent(**agent_kwargs)
+    else:
+        agent = SophDepthStickyAgent(**agent_kwargs, depth=depth)
+    state = environment.reset()
+    sess = _soph_session_for(depth)
+    sess.update(
+        {
+            "environment": environment,
+            "agent": agent,
+            "state": state,
+            "day": 0,
+            "finished": False,
+            "last_info": None,
+        }
+    )
+    return sess
 
 
 def fresh_snapshot():
@@ -319,6 +370,26 @@ def current_sticky_step_frame():
         last_info=_sticky_session["last_info"],
     )
     frame["meta"]["finished"] = _sticky_session["finished"]
+    return frame
+
+
+def current_soph_step_frame(depth):
+    """Sophisticated sticky sails + Beta belief frame (depth 1 or depth 2)."""
+    sess = _soph_session_for(depth)
+    if sess["environment"] is None:
+        rebuild_soph_session(depth)
+    agent = sess["agent"]
+    agent.learn_stickiness = bool(_sticky_step_opts["learn_stickiness"])
+    agent.perceived_s = float(_sticky_step_opts["perceived_s"])
+    frame = plot_series.soph_sticky_step_frame(
+        agent,
+        sess["environment"],
+        sess["state"],
+        depth=depth,
+        day=sess["day"],
+        last_info=sess["last_info"],
+    )
+    frame["meta"]["finished"] = sess["finished"]
     return frame
 
 
@@ -392,6 +463,12 @@ def api_steppable_reset():
     if demo == "sticky_step":
         rebuild_sticky_session()
         return jsonify(current_sticky_step_frame())
+    if demo == "soph_sticky_1":
+        rebuild_soph_session(1)
+        return jsonify(current_soph_step_frame(1))
+    if demo == "soph_sticky_2":
+        rebuild_soph_session(2)
+        return jsonify(current_soph_step_frame(2))
     rebuild_session()
     return jsonify(current_sails_frame())
 
@@ -460,6 +537,36 @@ def api_steppable_step():
         _sticky_session["day"] = day + 1
         return jsonify(current_sticky_step_frame())
 
+    if demo in ("soph_sticky_1", "soph_sticky_2"):
+        depth = 1 if demo == "soph_sticky_1" else 2
+        sess = _soph_session_for(depth)
+        if sess["environment"] is None:
+            rebuild_soph_session(depth)
+            return jsonify(current_soph_step_frame(depth))
+        if sess["finished"]:
+            return jsonify(current_soph_step_frame(depth))
+
+        agent = sess["agent"]
+        agent.learn_stickiness = bool(_sticky_step_opts["learn_stickiness"])
+        agent.perceived_s = float(_sticky_step_opts["perceived_s"])
+        environment = sess["environment"]
+        state = sess["state"]
+        day = sess["day"]
+
+        intent, _ = agent.choose_action(state, environment)
+        state, finished, info = environment.step(intent)
+        sess["state"] = state
+        sess["last_info"] = info
+
+        cap = _config.get("max_steps")
+        hit_cap = cap is not None and (day + 1) >= cap
+        if finished or hit_cap:
+            sess["finished"] = True
+            return jsonify(current_soph_step_frame(depth))
+
+        sess["day"] = day + 1
+        return jsonify(current_soph_step_frame(depth))
+
     if _session["environment"] is None:
         rebuild_session()
         return jsonify(current_sails_frame())
@@ -511,6 +618,10 @@ def api_steppable_frame():
         return jsonify(current_hyp_ss_ll_frame())
     if demo == "sticky_step":
         return jsonify(current_sticky_step_frame())
+    if demo == "soph_sticky_1":
+        return jsonify(current_soph_step_frame(1))
+    if demo == "soph_sticky_2":
+        return jsonify(current_soph_step_frame(2))
     if _session["environment"] is None:
         rebuild_session()
     return jsonify(current_sails_frame())
@@ -569,13 +680,22 @@ def api_sticky_options():
 
     if rebuild_needed or _sticky_session["environment"] is None:
         rebuild_sticky_session()
+        rebuild_soph_session(1)
+        rebuild_soph_session(2)
     else:
         _sync_sticky_preset_from_prior()
-        agent = _sticky_session["agent"]
-        agent.learn_stickiness = bool(_sticky_step_opts["learn_stickiness"])
-        agent.perceived_s = float(_sticky_step_opts["perceived_s"])
+        for sess in (_sticky_session, _soph1_session, _soph2_session):
+            if sess["agent"] is not None:
+                sess["agent"].learn_stickiness = bool(_sticky_step_opts["learn_stickiness"])
+                sess["agent"].perceived_s = float(_sticky_step_opts["perceived_s"])
 
-    frame = current_sticky_step_frame()
+    demo = data.get("demo") or "sticky_step"
+    if demo == "soph_sticky_1":
+        frame = current_soph_step_frame(1)
+    elif demo == "soph_sticky_2":
+        frame = current_soph_step_frame(2)
+    else:
+        frame = current_sticky_step_frame()
     frame["ok"] = True
     frame["options"] = copy.deepcopy(_sticky_step_opts)
     if from_mean is not None:
@@ -1275,6 +1395,8 @@ PAGE = r"""
           <option value="hyperbolic_curve">hyperbolic_curve</option>
           <option value="hyperbolic_ss_ll">hyperbolic_ss_ll</option>
           <option value="sticky_step">sticky_step</option>
+          <option value="soph_sticky_1">Sophisticated 1</option>
+          <option value="soph_sticky_2">Sophisticated 2</option>
         </select>
       </label>
       <button type="button" class="secondary" id="btnReset">Reset</button>
@@ -1540,14 +1662,22 @@ function steppableDemo() {
   return steppableDemoSelect.value || "visualizing_main";
 }
 
+function isStickySteppable(demo) {
+  return (
+    demo === "sticky_step" ||
+    demo === "soph_sticky_1" ||
+    demo === "soph_sticky_2"
+  );
+}
+
 function syncStepHint() {
   const demo = steppableDemo();
-  stickyStepOptsEl.classList.toggle("hidden", demo !== "sticky_step");
+  stickyStepOptsEl.classList.toggle("hidden", !isStickySteppable(demo));
   btnStepBack.classList.toggle("hidden", demo !== "hyperbolic_ss_ll");
   if (demo === "visualizing_main") {
     stepHint.textContent =
       "Each unit step is one decision day; Days/click runs several with Delay between frames";
-    } else if (demo === "sticky_step") {
+  } else if (isStickySteppable(demo)) {
     stepHint.textContent =
       "Each unit step is one decision day; Days/click runs several with Delay between frames";
   } else {
@@ -1844,6 +1974,7 @@ async function pushStickyOptions({ normalizeInputs = false, targetMean = null } 
     body.prior_alpha = prior_alpha;
     body.prior_beta = prior_beta;
   }
+  body.demo = steppableDemo();
 
   const res = await fetch("/api/steppable/sticky_options", {
     method: "POST",
@@ -1889,7 +2020,7 @@ async function applyStickyFromMean() {
 }
 
 function scheduleStickyOptions() {
-  if (steppableDemo() !== "sticky_step" || section !== "steppable") return;
+  if (!isStickySteppable(steppableDemo()) || section !== "steppable") return;
   clearTimeout(stickyOptsTimer);
   stickyOptsTimer = setTimeout(async () => {
     try {
@@ -2016,6 +2147,54 @@ function fillMeta(el, payload) {
       `s ∈ [${Number(m.s_min).toFixed(3)}, ${Number(m.s_max).toFixed(3)}] · ` +
       `view N=α+β ∈ [${nLo ?? "—"}, ${nHi ?? "—"}]` +
       priorBit;
+  } else if (payload.kind === "soph_sticky_step") {
+    const av = m.action_values || {};
+    const dayBit = m.day != null ? `Day ${m.day} · ` : "";
+    const learnBit = m.learn_stickiness ? "Learning: On" : "Learning: Off";
+    const perc =
+      m.perceived_s != null ? Number(m.perceived_s).toFixed(3) : "—";
+    const priorMean =
+      m.prior_mean != null ? Number(m.prior_mean).toFixed(3) : "—";
+    const vsPriorBit = m.vs_prior ? ` (${m.vs_prior})` : "";
+    let lastBit = "";
+    if (m.last_realized != null) {
+      const stuckBit =
+        m.last_stuck == null ? "" : m.last_stuck ? " (stick)" : " (switch)";
+      lastBit = ` · Last action: ${m.last_realized}${stuckBit}`;
+    }
+    const ant = m.anticipated || {};
+    const steps = ant.steps || [];
+    const antParts = [];
+    if (steps.length >= 1) {
+      const s1 = steps[0];
+      antParts.push(
+        `Anticipated tomorrow: <span class="choice">${s1.preference} (${s1.transition})</span>` +
+          ` · Anticipated stickiness tomorrow = ${Number(s1.anticipated_stickiness_before).toFixed(3)}`
+      );
+    }
+    if (steps.length >= 2) {
+      const s2 = steps[1];
+      antParts.push(
+        `Anticipated in 2 days: <span class="choice">${s2.preference} (${s2.transition})</span>` +
+          ` · Anticipated stickiness in 2 days = ${Number(s2.anticipated_stickiness_before).toFixed(3)}`
+      );
+    }
+    if (ant.s_tail != null) {
+      antParts.push(
+        `Anticipated tail stickiness = ${Number(ant.s_tail).toFixed(3)}`
+      );
+    }
+    const doneBit = m.finished ? " · Finished" : "";
+    el.innerHTML =
+      `Sophisticated ${m.depth ?? 1} · ` +
+      dayBit +
+      `${learnBit} · Perceived stickiness = ${perc} · Prior mean = ${priorMean} · ` +
+      `alpha = ${Number(m.alpha).toFixed(1)}, beta = ${Number(m.beta).toFixed(1)} · ` +
+      `<span class="choice">Today's preference: ${m.choice}${vsPriorBit}</span>` +
+      ` · Dessert value = ${Number(av.dessert).toFixed(4)} · Resist value = ${Number(av.resist).toFixed(4)}` +
+      lastBit +
+      doneBit +
+      (antParts.length ? "<br>" + antParts.join(" · ") : "");
   } else if (payload.kind === "sticky_step") {
     const av = m.action_values || {};
     const dayBit = m.day != null ? `Day ${m.day} · ` : "";
@@ -2291,12 +2470,13 @@ steppableDemoSelect.addEventListener("change", async () => {
   finished = false;
   btnStep.disabled = false;
   try {
-    if (steppableDemo() === "sticky_step") {
+    if (isStickySteppable(steppableDemo())) {
       // Apply live learn / prior knobs, then reset the sticky run
       await fetch("/api/steppable/sticky_options", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          demo: steppableDemo(),
           learn_stickiness: learnStickiness,
           prior_alpha: clampPositive(stickyStepPriorAlphaEl.value, DEFAULT_PRIOR_ALPHA),
           prior_beta: clampPositive(stickyStepPriorBetaEl.value, DEFAULT_PRIOR_BETA),
@@ -2370,7 +2550,7 @@ btnResetDefaults.addEventListener("click", async () => {
   setStickiness(DEFAULT_STICKINESS);
   try {
     await pushConfig();
-    if (steppableDemo() === "sticky_step") {
+    if (isStickySteppable(steppableDemo())) {
       await pushStickyOptions();
     } else {
       await refresh();

@@ -117,6 +117,63 @@ class SophDepthStickyAgent(SophStickyAgent):
         )
         return seq[1], s_tomorrow, s_tail
 
+    def anticipated_trajectory(self, state, action, environment):
+        """Anticipated future preferences and stickiness values over `self.depth` days."""
+        belief = environment.beta_belief
+        last = self._last_action(environment)
+        horizon = self.get_horizon(state, environment)
+        interval = getattr(environment, "decision_interval", 1)
+
+        if self.learn_stickiness:
+            seq, s_tomorrow, s_tail = self._rollout(
+                state, action, environment, belief.alpha, belief.beta, last, horizon, self.depth
+            )
+            alpha, beta = self._observe(belief.alpha, belief.beta, last, action)
+            steps = []
+            prev_action = action
+            for k in range(1, len(seq)):
+                s_before = alpha / (alpha + beta)
+                pref = seq[k]
+                transition = "stick" if pref == prev_action else "switch"
+                alpha, beta = self._observe(alpha, beta, prev_action, pref)
+                s_after = alpha / (alpha + beta)
+                steps.append(
+                    {
+                        "day_offset": k,
+                        "preference": pref,
+                        "transition": transition,
+                        "anticipated_stickiness_before": float(s_before),
+                        "anticipated_stickiness_after": float(s_after),
+                    }
+                )
+                prev_action = pref
+        else:
+            s_fixed = self.perceived_stickiness(environment)
+            s_tomorrow = s_fixed
+            s_tail = s_fixed
+            steps = []
+            prev_action = action
+            for k in range(1, self.depth + 1):
+                pref, _ = self.choose_action(state + k * interval, environment)
+                transition = "stick" if pref == prev_action else "switch"
+                steps.append(
+                    {
+                        "day_offset": k,
+                        "preference": pref,
+                        "transition": transition,
+                        "anticipated_stickiness_before": float(s_fixed),
+                        "anticipated_stickiness_after": float(s_fixed),
+                    }
+                )
+                prev_action = pref
+
+        return {
+            "depth": self.depth,
+            "s_tomorrow": float(s_tomorrow),
+            "s_tail": float(s_tail),
+            "steps": steps,
+        }
+
     def choice_horizon(self, state, action, environment):
         """(t, expected_day_value) pairs for `action` under the depth-`self.depth` procedure."""
         horizon = self.get_horizon(state, environment)
