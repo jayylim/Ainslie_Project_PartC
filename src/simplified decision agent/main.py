@@ -28,8 +28,8 @@ env_params = {
 # StickyTimelineEnvironment only (sticky_step). Other sticky demos use
 # sticky_params["perceived_s"] on the agent with plain TimelineEnvironment.
 sticky_env_params = {
-    "prior_alpha": 1,
-    "prior_beta": 1,
+    "prior_alpha": 3,
+    "prior_beta": 2,
 }
 
 max_steps = None  # used when env length is None to cap this run as a safety stop. Should always be none for steppable infinite environments.
