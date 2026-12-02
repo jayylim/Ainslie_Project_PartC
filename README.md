@@ -164,3 +164,8 @@ Open **[http://127.0.0.1:5050](http://127.0.0.1:5050)** in Firefox, Chrome, or S
 - The web app, namely 'plot_series.py' does not draw from existing visual-demo logic at all; updating visuals on the web app does not carry over to visual demos, and vice versa
 - This will be fixed in future integration when local visual demos are no longer necessary for testing
   - Central configuration and visual-methods layer will be created as factory for web app plotly layer
+  
+
+## To Add to Code Outline:
+- multi_sticky_timeline.py stores the last actions, the environment clock (time step) and the beta belief (as computed using bayesian_stickiness.py)
+  - e.g. self.decision_ids identifies all the independent decisions that are being considered in this environment
