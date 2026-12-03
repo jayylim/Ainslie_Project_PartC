@@ -39,19 +39,16 @@ class SophStickyAgent(StickyHypAgent):
         return environment.last_action
 
     @staticmethod
+    # simulates how the beta belief will change
     def _observe(alpha, beta, last, action):
-        """Beta counts after one stick/switch observation of `action` relative to `last`.
-
-        With no previous action there is no label, so the counts are unchanged.
-        """
         if last is None:
             return alpha, beta
         stuck = 1 if action == last else 0
         return alpha + stuck, beta + (1 - stuck)
 
     @staticmethod
+    # the probability of arriving at this state
     def anticipated_weights(horizon, s):
-        """q_t for t = 0..horizon-1 with stickiness `s` on every transition."""
         q = [1.0]
         for _ in range(1, horizon):
             q.append(q[-1] * s + (1 - q[-1]) * (1 - s))

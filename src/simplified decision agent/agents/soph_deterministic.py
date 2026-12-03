@@ -67,6 +67,35 @@ class SophDeterministicAgent(StickyHypAgent):
 
         return tomorrow_action, s_tomorrow, s_tail
 
+    def anticipated_trajectory(self, state, action, environment):
+        """Anticipated tomorrow preference and stickiness values for choosing `action` today."""
+        interval = getattr(environment, "decision_interval", 1)
+        if self.learn_stickiness:
+            tomorrow_action, s_tomorrow, s_tail = self.simulate_tomorrow(
+                state, action, environment
+            )
+        else:
+            s_fixed = self.perceived_stickiness(environment)
+            s_tomorrow = s_fixed
+            s_tail = s_fixed
+            tomorrow_action, _ = self.choose_action(state + interval, environment)
+
+        transition = "stick" if tomorrow_action == action else "switch"
+        return {
+            "depth": 1,
+            "s_tomorrow": float(s_tomorrow),
+            "s_tail": float(s_tail),
+            "steps": [
+                {
+                    "day_offset": 1,
+                    "preference": tomorrow_action,
+                    "transition": transition,
+                    "anticipated_stickiness_before": float(s_tomorrow),
+                    "anticipated_stickiness_after": float(s_tail),
+                }
+            ],
+        }
+
     def choice_horizon(self, state, action, environment):
         """(t, expected_day_value) pairs with deterministic Day 1 and sticky Day 2+."""
         horizon = self.get_horizon(state, environment)

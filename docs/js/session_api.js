@@ -16,6 +16,7 @@ import {
 } from "./configs.js";
 import { HypAgent } from "./hyperbolic.js";
 import { StickyHypAgent } from "./sticky_agent.js";
+import { SophDeterministicAgent } from "./soph_deterministic.js";
 import { SophStickyAgent, SophDepthStickyAgent } from "./soph_sticky_agent.js";
 import { TimelineEnvironment } from "./timeline.js";
 import { StickyTimelineEnvironment } from "./sticky_timeline.js";
@@ -66,6 +67,15 @@ const _soph1_session = {
 };
 
 const _soph2_session = {
+  environment: null,
+  agent: null,
+  state: null,
+  day: 0,
+  finished: false,
+  last_info: null,
+};
+
+const _soph_shared_session = {
   environment: null,
   agent: null,
   state: null,
@@ -211,6 +221,27 @@ function rebuildSophSession(depth) {
   return sess;
 }
 
+function rebuildSophSharedSession() {
+  syncStickyPresetFromPrior();
+  const env_kwargs = {
+    ...buildEnvParams(_config),
+    prior_alpha: Number(_sticky_step_opts.prior_alpha),
+    prior_beta: Number(_sticky_step_opts.prior_beta),
+  };
+  const environment = new StickyTimelineEnvironment(env_kwargs);
+  const agent = new SophDeterministicAgent(buildStickyAgentParams(_config));
+  const state = environment.reset();
+  Object.assign(_soph_shared_session, {
+    environment,
+    agent,
+    state,
+    day: 0,
+    finished: false,
+    last_info: null,
+  });
+  return _soph_shared_session;
+}
+
 export function rebuildSession(cfg = null) {
   if (cfg != null) Object.assign(_config, cfg);
   const environment = new TimelineEnvironment(buildEnvParams(_config));
@@ -226,6 +257,7 @@ export function rebuildSession(cfg = null) {
   resetHypSession();
   resetHypSsLlSession();
   rebuildStickySession();
+  rebuildSophSharedSession();
   rebuildSophSession(1);
   rebuildSophSession(2);
   return _session;
@@ -297,13 +329,34 @@ function currentSophStepFrame(depth) {
   const agent = sess.agent;
   agent.learn_stickiness = Boolean(_sticky_step_opts.learn_stickiness);
   agent.perceived_s = Number(_sticky_step_opts.perceived_s);
+  const label = depth === 1 ? "Sophisticated Branch" : "Sophisticated Branch2";
   const frame = plot_series.soph_sticky_step_frame(
     agent,
     sess.environment,
     sess.state,
-    { depth, day: sess.day, last_info: sess.last_info }
+    { depth, label, day: sess.day, last_info: sess.last_info }
   );
   frame.meta.finished = sess.finished;
+  return frame;
+}
+
+function currentSophSharedFrame() {
+  if (_soph_shared_session.environment == null) rebuildSophSharedSession();
+  const agent = _soph_shared_session.agent;
+  agent.learn_stickiness = Boolean(_sticky_step_opts.learn_stickiness);
+  agent.perceived_s = Number(_sticky_step_opts.perceived_s);
+  const frame = plot_series.soph_sticky_step_frame(
+    agent,
+    _soph_shared_session.environment,
+    _soph_shared_session.state,
+    {
+      depth: 1,
+      label: "Sophisticated Shared",
+      day: _soph_shared_session.day,
+      last_info: _soph_shared_session.last_info,
+    }
+  );
+  frame.meta.finished = _soph_shared_session.finished;
   return frame;
 }
 
@@ -370,6 +423,10 @@ export function apiSteppableReset(demo = "visualizing_main") {
     rebuildStickySession();
     return jsonOk(currentStickyStepFrame());
   }
+  if (demo === "soph_shared") {
+    rebuildSophSharedSession();
+    return jsonOk(currentSophSharedFrame());
+  }
   if (demo === "soph_sticky_1") {
     rebuildSophSession(1);
     return jsonOk(currentSophStepFrame(1));
@@ -435,6 +492,35 @@ export function apiSteppableStep(demo = "visualizing_main") {
     }
     _sticky_session.day = day + 1;
     return jsonOk(currentStickyStepFrame());
+  }
+
+  if (demo === "soph_shared") {
+    if (_soph_shared_session.environment == null) {
+      rebuildSophSharedSession();
+      return jsonOk(currentSophSharedFrame());
+    }
+    if (_soph_shared_session.finished) return jsonOk(currentSophSharedFrame());
+
+    const agent = _soph_shared_session.agent;
+    agent.learn_stickiness = Boolean(_sticky_step_opts.learn_stickiness);
+    agent.perceived_s = Number(_sticky_step_opts.perceived_s);
+    const environment = _soph_shared_session.environment;
+    const state = _soph_shared_session.state;
+    const day = _soph_shared_session.day;
+
+    const [intent] = agent.choose_action(state, environment);
+    const [nextState, finished, info] = environment.step(intent);
+    _soph_shared_session.state = nextState;
+    _soph_shared_session.last_info = info;
+
+    const cap = _config.max_steps;
+    const hit_cap = cap != null && day + 1 >= cap;
+    if (finished || hit_cap) {
+      _soph_shared_session.finished = true;
+      return jsonOk(currentSophSharedFrame());
+    }
+    _soph_shared_session.day = day + 1;
+    return jsonOk(currentSophSharedFrame());
   }
 
   if (demo === "soph_sticky_1" || demo === "soph_sticky_2") {
@@ -508,6 +594,7 @@ export function apiSteppableFrame(demo = "visualizing_main") {
   if (demo === "hyperbolic_curve") return jsonOk(currentHypFrame());
   if (demo === "hyperbolic_ss_ll") return jsonOk(currentHypSsLlFrame());
   if (demo === "sticky_step") return jsonOk(currentStickyStepFrame());
+  if (demo === "soph_shared") return jsonOk(currentSophSharedFrame());
   if (demo === "soph_sticky_1") return jsonOk(currentSophStepFrame(1));
   if (demo === "soph_sticky_2") return jsonOk(currentSophStepFrame(2));
   if (_session.environment == null) rebuildSession();
@@ -535,11 +622,17 @@ export function apiStickyOptions(data = {}) {
 
   if (rebuild_needed || _sticky_session.environment == null) {
     rebuildStickySession();
+    rebuildSophSharedSession();
     rebuildSophSession(1);
     rebuildSophSession(2);
   } else {
     syncStickyPresetFromPrior();
-    for (const sess of [_sticky_session, _soph1_session, _soph2_session]) {
+    for (const sess of [
+      _sticky_session,
+      _soph_shared_session,
+      _soph1_session,
+      _soph2_session,
+    ]) {
       if (sess.agent != null) {
         sess.agent.learn_stickiness = Boolean(_sticky_step_opts.learn_stickiness);
         sess.agent.perceived_s = Number(_sticky_step_opts.perceived_s);
@@ -549,11 +642,13 @@ export function apiStickyOptions(data = {}) {
 
   const demo = data.demo || "sticky_step";
   const frame =
-    demo === "soph_sticky_1"
-      ? currentSophStepFrame(1)
-      : demo === "soph_sticky_2"
-        ? currentSophStepFrame(2)
-        : currentStickyStepFrame();
+    demo === "soph_shared"
+      ? currentSophSharedFrame()
+      : demo === "soph_sticky_1"
+        ? currentSophStepFrame(1)
+        : demo === "soph_sticky_2"
+          ? currentSophStepFrame(2)
+          : currentStickyStepFrame();
   frame.ok = true;
   frame.options = structuredClone(_sticky_step_opts);
   return jsonOk(frame);

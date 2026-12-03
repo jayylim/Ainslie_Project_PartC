@@ -41,6 +41,7 @@ const DEFAULT_PRIOR_MEAN = 0.5;
 const STEPPABLE_DEMOS = new Set([
   "hyperbolic_ss_ll",
   "sticky_step",
+  "soph_shared",
   "soph_sticky_1",
   "soph_sticky_2",
 ]);
@@ -48,6 +49,7 @@ const STEPPABLE_DEMOS = new Set([
 function isStickyStepDemo(d) {
   return (
     d === "sticky_step" ||
+    d === "soph_shared" ||
     d === "soph_sticky_1" ||
     d === "soph_sticky_2"
   );
@@ -526,8 +528,9 @@ function fillMeta(el, payload) {
     }
     const agentLabels = {
       sticky_step: "Sticky Step (Naive)",
-      soph_sticky_1: "Sophisticated 1",
-      soph_sticky_2: "Sophisticated 2",
+      soph_shared: "Sophisticated Shared",
+      soph_sticky_1: "Sophisticated Branch",
+      soph_sticky_2: "Sophisticated Branch2",
     };
     const agentLabel = agentLabels[m.agent_type] || "Sticky Step (Naive)";
     el.textContent =
@@ -573,8 +576,9 @@ function fillMeta(el, payload) {
       );
     }
     const doneBit = m.finished ? " · Finished" : "";
+    const modLabel = m.label || `Sophisticated ${m.depth ?? 1}`;
     el.innerHTML =
-      `Sophisticated ${m.depth ?? 1} · ` +
+      `${modLabel} · ` +
       dayBit +
       `${learnBit} · Perceived stickiness = ${perc} · Prior mean = ${priorMean} · ` +
       `alpha = ${Number(m.alpha).toFixed(1)}, beta = ${Number(m.beta).toFixed(1)} · ` +

@@ -9,10 +9,16 @@
 
 import { integers_for_mean } from "./prior_from_mean.js";
 import { StickyHypAgent } from "./sticky_agent.js";
+import { SophDeterministicAgent } from "./soph_deterministic.js";
 import { SophStickyAgent, SophDepthStickyAgent } from "./soph_sticky_agent.js";
 import { StickyTimelineEnvironment } from "./sticky_timeline.js";
 
-export const VALID_SCAN_AGENTS = ["sticky_step", "soph_sticky_1", "soph_sticky_2"];
+export const VALID_SCAN_AGENTS = [
+  "sticky_step",
+  "soph_shared",
+  "soph_sticky_1",
+  "soph_sticky_2",
+];
 
 export const DEFAULT_SCAN_OPTS = {
   agent_type: "sticky_step",
@@ -26,6 +32,7 @@ export const DEFAULT_SCAN_OPTS = {
 
 function makeScanAgent(agent_type, agent_kwargs) {
   if (agent_type === "sticky_step") return new StickyHypAgent(agent_kwargs);
+  if (agent_type === "soph_shared") return new SophDeterministicAgent(agent_kwargs);
   if (agent_type === "soph_sticky_1") return new SophStickyAgent(agent_kwargs);
   if (agent_type === "soph_sticky_2") {
     return new SophDepthStickyAgent({ ...agent_kwargs, depth: 2 });

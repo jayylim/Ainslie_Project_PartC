@@ -37,6 +37,7 @@ sys.path.insert(0, str(_PKG / "web_app"))
 
 from agents.agent_configs import sticky_params
 from agents.soph_depth_sticky_agent import SophDepthStickyAgent
+from agents.soph_deterministic import SophDeterministicAgent
 from agents.soph_sticky_agent import SophStickyAgent
 from agents.sticky_agent import StickyHypAgent
 from environments.sticky_timeline import StickyTimelineEnvironment
@@ -55,7 +56,7 @@ DEFAULT_SCAN_OPTS = {
     "strength_max": 200,
 }
 
-VALID_SCAN_AGENTS = ("sticky_step", "soph_sticky_1", "soph_sticky_2")
+VALID_SCAN_AGENTS = ("sticky_step", "soph_sticky_1", "soph_sticky_2", "soph_shared")
 
 
 def _make_scan_agent(agent_type, agent_kwargs):
@@ -65,6 +66,8 @@ def _make_scan_agent(agent_type, agent_kwargs):
         return SophStickyAgent(**agent_kwargs)
     if agent_type == "soph_sticky_2":
         return SophDepthStickyAgent(**agent_kwargs, depth=2)
+    if agent_type == "soph_shared":
+        return SophDeterministicAgent(**agent_kwargs)
     raise ValueError(
         f"agent_type must be one of {VALID_SCAN_AGENTS}, got {agent_type!r}"
     )

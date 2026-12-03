@@ -82,10 +82,6 @@ def outcome_events(agent, environment, state):
 
 
 def anticipate_next_step(agent, environment, state, intent):
-    """Anticipated parameters for the next time step given today's `intent`.
-
-    Compatible with both SophStickyAgent and SophDeterministicAgent.
-    """
     next_env = copy.deepcopy(environment)
     next_state, next_finished, _ = next_env.step(intent)
     next_hours = environment.decision_interval

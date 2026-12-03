@@ -1,13 +1,15 @@
 '''
 Stepped depth-2 sophisticated sticky sails + Bayesian stickiness belief panel.
 
-Duplicate of visual_demos.soph_sticky_step, with SophStickyAgent run at a
-fixed recursion depth of 2 (agent_params["depth"] = 2):
-  - Day 0 (today) simulates Day 1 (tomorrow) as a depth-1 sophisticated agent.
-  - Day 1 simulates Day 2 as a naive 1-step chain agent (`_chain_values`).
-  - Day 3+ uses the sticky Markov chain tail anchored at Day 2's predicted
-    choice under s_tail (after observing today's, tomorrow's, and day-2's actions).
-The recursion itself lives in agents/soph_sticky_agent.py.
+Simulating with a sophisticated sticky agent with a fixed depth of 2; which means that tomorrow's decision accounts for the fact that it affects the day after's decision::
+  - Each tomorrow option is valued by nested lookahead: its day-after choice is predicted first, then recorded in the belief.
+  - Offsets t are counted from today (t = 0):
+      t = 0: today's candidate a, V(a, 0)
+      t = 1: tomorrow's choice c_1, V(c_1, 1)
+      t = 2: the day after tomorrow's choice c_2, V(c_2, 2)
+  - t >= 3: sticky Markov tail anchored at c_2, weighted by s_tail
+    (the belief after observing a, c_1, and c_2).
+  - The nested recursion itself lives in agents/soph_depth_sticky_agent.py.
 
 Run from the package root:
 

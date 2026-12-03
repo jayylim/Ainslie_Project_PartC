@@ -905,7 +905,7 @@ export function soph_sticky_step_frame(
   agent,
   environment,
   state,
-  { depth = 1, day = null, last_info = null } = {}
+  { depth = 1, label = null, day = null, last_info = null } = {}
 ) {
   const beta_belief = environment ? environment.beta_belief : null;
   if (beta_belief == null) {
@@ -1058,8 +1058,9 @@ export function soph_sticky_step_frame(
     ? `Perceived stickiness = ${perceived_s.toFixed(3)} (learning on)`
     : `Fixed stickiness = ${prior_mean.toFixed(3)} (learning off)`;
 
+  const display_label = label || `Sophisticated ${depth}`;
   const title_lines = [
-    `Sophisticated ${depth}  |  ${day_bit}${s_line}`,
+    `${display_label}  |  ${day_bit}${s_line}`,
     `Horizon = ${n}  |  <b>Today's preference: ${intent}${vs_prior_html}</b>  |  ${last_action_html}`,
   ];
 
@@ -1101,6 +1102,7 @@ export function soph_sticky_step_frame(
 
   const meta = {
     depth,
+    label: display_label,
     day,
     horizon: n,
     choice: intent,

@@ -1078,7 +1078,7 @@ def sticky_step_frame(agent, environment, state, *, day=None, last_info=None):
 
 
 def soph_sticky_step_frame(
-    agent, environment, state, *, depth=1, day=None, last_info=None
+    agent, environment, state, *, depth=1, label=None, day=None, last_info=None
 ):
     """
     Stepped sophisticated sticky sails + Beta posterior (depth 1 or depth 2).
@@ -1236,8 +1236,9 @@ def soph_sticky_step_frame(
     else:
         s_line = f"Fixed stickiness = {prior_mean:.3f} (learning off)"
 
+    display_label = label or f"Sophisticated {depth}"
     title_lines = [
-        f"Sophisticated {depth}  |  {day_bit}{s_line}",
+        f"{display_label}  |  {day_bit}{s_line}",
         f"Horizon = {n}  |  <b>Today's preference: {intent}{vs_prior_html}</b>  |  {last_action_html}",
     ]
     if ant_steps:
@@ -1276,6 +1277,7 @@ def soph_sticky_step_frame(
 
     meta = {
         "depth": depth,
+        "label": display_label,
         "day": day,
         "horizon": n,
         "choice": intent,
