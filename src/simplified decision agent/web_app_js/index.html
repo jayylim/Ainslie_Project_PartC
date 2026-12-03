@@ -406,7 +406,16 @@
   <div class="panel hidden" id="multiStickyParamsPanel">
     <div class="panel-label">
       <span>Multi-Sticky parameters</span>
-      <button type="button" class="secondary" id="btnMsResetDefaults">Reset to default</button>
+      <div style="display:flex;align-items:center;gap:0.5rem;">
+        <label style="display:flex;align-items:center;gap:0.35rem;font-size:0.82rem;color:var(--muted);font-weight:400;">
+          Preset
+          <select id="msPresetSelect" style="padding:0.25rem 0.45rem;border:1px solid #c9d0da;border-radius:6px;background:#fff;font-size:0.82rem;color:var(--ink);">
+            <option value="easy_good_habits">Preset 1: Easy good habits</option>
+            <option value="evidential_bad_habits">Preset 2: Evidential bad habits</option>
+          </select>
+        </label>
+        <button type="button" class="secondary" id="btnMsResetDefaults">Reset to default</button>
+      </div>
     </div>
     <div class="params">
       <label>Discount factor (k)

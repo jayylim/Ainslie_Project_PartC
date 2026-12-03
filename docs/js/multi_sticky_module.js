@@ -13,7 +13,7 @@ const COLORS = {
   mean: "#ff7f0e",
 };
 
-export const DEFAULT_MULTI_STICKY_CONFIG = {
+const BASE_MULTI_STICKY_PARAMS = {
   discount_factor: 0.6,
   vision: "long",
   horizon: 10,
@@ -22,12 +22,34 @@ export const DEFAULT_MULTI_STICKY_CONFIG = {
   learn_stickiness: true,
   prior_alpha: 1.0,
   prior_beta: 1.0,
-  decisions: [
-    { id: "Dessert", ss_value: 3.0, ll_value: 20.0, ll_delay: 12 },
-    { id: "Chips", ss_value: 2.0, ll_value: 18.0, ll_delay: 6 },
-    { id: "Soda", ss_value: 2.0, ll_value: 30.0, ll_delay: 18 },
-  ],
 };
+
+export const MULTI_STICKY_PRESETS = {
+  easy_good_habits: {
+    label: "Preset 1: Easy good habits",
+    config: {
+      ...BASE_MULTI_STICKY_PARAMS,
+      decisions: [
+        { id: "Dessert", ss_value: 3.0, ll_value: 20.0, ll_delay: 12 },
+        { id: "Snack", ss_value: 2.0, ll_value: 18.0, ll_delay: 6 },
+        { id: "SleepLate", ss_value: 2.0, ll_value: 30.0, ll_delay: 18 },
+      ],
+    },
+  },
+  evidential_bad_habits: {
+    label: "Preset 2: Evidential bad habits",
+    config: {
+      ...BASE_MULTI_STICKY_PARAMS,
+      decisions: [
+        { id: "Smoking", ss_value: 4.0, ll_value: 20.0, ll_delay: 12 },
+        { id: "Dessert", ss_value: 3.0, ll_value: 20.0, ll_delay: 6 },
+        { id: "ScrollPhone", ss_value: 4.0, ll_value: 30.0, ll_delay: 18 },
+      ],
+    },
+  },
+};
+
+export const DEFAULT_MULTI_STICKY_CONFIG = MULTI_STICKY_PRESETS.easy_good_habits.config;
 
 let _config = structuredClone(DEFAULT_MULTI_STICKY_CONFIG);
 const _session = {
@@ -539,6 +561,14 @@ export function setMultiStickyConfig(raw) {
 
 export function resetMultiStickyDefaults() {
   _config = structuredClone(DEFAULT_MULTI_STICKY_CONFIG);
+  resetSession();
+  return multiStickyFrame();
+}
+
+export function applyMultiStickyPreset(presetKey) {
+  const preset = MULTI_STICKY_PRESETS[presetKey];
+  if (!preset) return { error: `Unknown preset: "${presetKey}".` };
+  _config = structuredClone(preset.config);
   resetSession();
   return multiStickyFrame();
 }

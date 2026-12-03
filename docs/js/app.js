@@ -3,6 +3,7 @@ import {
   multiStickyFrame,
   setMultiStickyConfig,
   resetMultiStickyDefaults,
+  applyMultiStickyPreset,
   resetMultiStickySession,
   stepMultiStickySession,
   stepBackMultiStickySession,
@@ -1356,8 +1357,22 @@ btnMsAddDecision.addEventListener("click", () => {
   pushMsConfig();
 });
 
+const msPresetSelect = document.getElementById("msPresetSelect");
+
+msPresetSelect.addEventListener("change", () => {
+  const payload = applyMultiStickyPreset(msPresetSelect.value);
+  if (payload.error) {
+    showMsError(payload.error);
+    return;
+  }
+  showMsError("");
+  if (payload.config) applyMsConfigToForm(payload.config);
+  drawMultiSticky(payload);
+});
+
 btnMsResetDefaults.addEventListener("click", () => {
   const payload = resetMultiStickyDefaults();
+  msPresetSelect.value = "easy_good_habits";
   showMsError("");
   if (payload.config) applyMsConfigToForm(payload.config);
   drawMultiSticky(payload);
