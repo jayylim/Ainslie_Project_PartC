@@ -17,7 +17,7 @@ const BASE_MULTI_STICKY_PARAMS = {
   discount_factor: 0.6,
   vision: "long",
   horizon: 10,
-  max_steps: 50,
+  max_steps: null,
   decision_interval: 24,
   learn_stickiness: true,
   prior_alpha: 1.0,
@@ -41,9 +41,9 @@ export const MULTI_STICKY_PRESETS = {
     config: {
       ...BASE_MULTI_STICKY_PARAMS,
       decisions: [
-        { id: "Smoking", ss_value: 4.0, ll_value: 20.0, ll_delay: 12 },
-        { id: "Dessert", ss_value: 3.0, ll_value: 20.0, ll_delay: 6 },
-        { id: "ScrollPhone", ss_value: 4.0, ll_value: 30.0, ll_delay: 18 },
+        { id: "Smoking", ss_value: 5.0, ll_value: 35.0, ll_delay: 14 },
+        { id: "Dessert", ss_value: 3.0, ll_value: 20.0, ll_delay: 12 },
+        { id: "ScrollPhone", ss_value: 4.0, ll_value: 30.0, ll_delay: 12 },
       ],
     },
   },
