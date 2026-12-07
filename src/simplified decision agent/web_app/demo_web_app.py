@@ -33,7 +33,6 @@ from flask import Flask, jsonify, render_template_string, request
 
 from agents.agent_configs import agent_params, sticky_params
 from agents.hyperbolic import HypAgent
-from agents.soph_depth_sticky_agent import SophDepthStickyAgent
 from agents.soph_sticky_agent import SophStickyAgent
 from agents.sticky_agent import StickyHypAgent
 from environments.sticky_timeline import StickyTimelineEnvironment
@@ -133,14 +132,6 @@ _soph1_session = {
     "finished": False,
     "last_info": None,
 }
-_soph2_session = {
-    "environment": None,
-    "agent": None,
-    "state": None,
-    "day": 0,
-    "finished": False,
-    "last_info": None,
-}
 
 
 def _parse_optional_int(value):
@@ -232,8 +223,7 @@ def rebuild_session(cfg=None):
     reset_hyp_session()
     reset_hyp_ss_ll_session()
     rebuild_sticky_session()
-    rebuild_soph_session(1)
-    rebuild_soph_session(2)
+    rebuild_soph_session()
     return _session
 
 
@@ -278,25 +268,16 @@ def rebuild_sticky_session():
     return _sticky_session
 
 
-def _soph_session_for(depth):
-    return _soph1_session if depth == 1 else _soph2_session
-
-
-def rebuild_soph_session(depth):
-    """Rebuild sophisticated sticky env/agent (depth 1 or depth 2)."""
+def rebuild_soph_session():
+    """Rebuild sophisticated sticky env/agent (SophStickyAgent)."""
     _sync_sticky_preset_from_prior()
     env_kwargs = _build_env_params(_config)
     env_kwargs["prior_alpha"] = float(_sticky_step_opts["prior_alpha"])
     env_kwargs["prior_beta"] = float(_sticky_step_opts["prior_beta"])
     environment = StickyTimelineEnvironment(**env_kwargs)
-    agent_kwargs = _build_sticky_agent_params(_config)
-    if depth == 1:
-        agent = SophStickyAgent(**agent_kwargs)
-    else:
-        agent = SophDepthStickyAgent(**agent_kwargs, depth=depth)
+    agent = SophStickyAgent(**_build_sticky_agent_params(_config))
     state = environment.reset()
-    sess = _soph_session_for(depth)
-    sess.update(
+    _soph1_session.update(
         {
             "environment": environment,
             "agent": agent,
@@ -306,7 +287,7 @@ def rebuild_soph_session(depth):
             "last_info": None,
         }
     )
-    return sess
+    return _soph1_session
 
 
 def fresh_snapshot():
@@ -373,23 +354,22 @@ def current_sticky_step_frame():
     return frame
 
 
-def current_soph_step_frame(depth):
-    """Sophisticated sticky sails + Beta belief frame (depth 1 or depth 2)."""
-    sess = _soph_session_for(depth)
-    if sess["environment"] is None:
-        rebuild_soph_session(depth)
-    agent = sess["agent"]
+def current_soph_step_frame():
+    """Sophisticated sticky sails + Beta belief frame."""
+    if _soph1_session["environment"] is None:
+        rebuild_soph_session()
+    agent = _soph1_session["agent"]
     agent.learn_stickiness = bool(_sticky_step_opts["learn_stickiness"])
     agent.perceived_s = float(_sticky_step_opts["perceived_s"])
     frame = plot_series.soph_sticky_step_frame(
         agent,
-        sess["environment"],
-        sess["state"],
-        depth=depth,
-        day=sess["day"],
-        last_info=sess["last_info"],
+        _soph1_session["environment"],
+        _soph1_session["state"],
+        depth=1,
+        day=_soph1_session["day"],
+        last_info=_soph1_session["last_info"],
     )
-    frame["meta"]["finished"] = sess["finished"]
+    frame["meta"]["finished"] = _soph1_session["finished"]
     return frame
 
 
@@ -464,11 +444,8 @@ def api_steppable_reset():
         rebuild_sticky_session()
         return jsonify(current_sticky_step_frame())
     if demo == "soph_sticky_1":
-        rebuild_soph_session(1)
-        return jsonify(current_soph_step_frame(1))
-    if demo == "soph_sticky_2":
-        rebuild_soph_session(2)
-        return jsonify(current_soph_step_frame(2))
+        rebuild_soph_session()
+        return jsonify(current_soph_step_frame())
     rebuild_session()
     return jsonify(current_sails_frame())
 
@@ -537,35 +514,33 @@ def api_steppable_step():
         _sticky_session["day"] = day + 1
         return jsonify(current_sticky_step_frame())
 
-    if demo in ("soph_sticky_1", "soph_sticky_2"):
-        depth = 1 if demo == "soph_sticky_1" else 2
-        sess = _soph_session_for(depth)
-        if sess["environment"] is None:
-            rebuild_soph_session(depth)
-            return jsonify(current_soph_step_frame(depth))
-        if sess["finished"]:
-            return jsonify(current_soph_step_frame(depth))
+    if demo == "soph_sticky_1":
+        if _soph1_session["environment"] is None:
+            rebuild_soph_session()
+            return jsonify(current_soph_step_frame())
+        if _soph1_session["finished"]:
+            return jsonify(current_soph_step_frame())
 
-        agent = sess["agent"]
+        agent = _soph1_session["agent"]
         agent.learn_stickiness = bool(_sticky_step_opts["learn_stickiness"])
         agent.perceived_s = float(_sticky_step_opts["perceived_s"])
-        environment = sess["environment"]
-        state = sess["state"]
-        day = sess["day"]
+        environment = _soph1_session["environment"]
+        state = _soph1_session["state"]
+        day = _soph1_session["day"]
 
         intent, _ = agent.choose_action(state, environment)
         state, finished, info = environment.step(intent)
-        sess["state"] = state
-        sess["last_info"] = info
+        _soph1_session["state"] = state
+        _soph1_session["last_info"] = info
 
         cap = _config.get("max_steps")
         hit_cap = cap is not None and (day + 1) >= cap
         if finished or hit_cap:
-            sess["finished"] = True
-            return jsonify(current_soph_step_frame(depth))
+            _soph1_session["finished"] = True
+            return jsonify(current_soph_step_frame())
 
-        sess["day"] = day + 1
-        return jsonify(current_soph_step_frame(depth))
+        _soph1_session["day"] = day + 1
+        return jsonify(current_soph_step_frame())
 
     if _session["environment"] is None:
         rebuild_session()
@@ -619,9 +594,7 @@ def api_steppable_frame():
     if demo == "sticky_step":
         return jsonify(current_sticky_step_frame())
     if demo == "soph_sticky_1":
-        return jsonify(current_soph_step_frame(1))
-    if demo == "soph_sticky_2":
-        return jsonify(current_soph_step_frame(2))
+        return jsonify(current_soph_step_frame())
     if _session["environment"] is None:
         rebuild_session()
     return jsonify(current_sails_frame())
@@ -680,20 +653,17 @@ def api_sticky_options():
 
     if rebuild_needed or _sticky_session["environment"] is None:
         rebuild_sticky_session()
-        rebuild_soph_session(1)
-        rebuild_soph_session(2)
+        rebuild_soph_session()
     else:
         _sync_sticky_preset_from_prior()
-        for sess in (_sticky_session, _soph1_session, _soph2_session):
+        for sess in (_sticky_session, _soph1_session):
             if sess["agent"] is not None:
                 sess["agent"].learn_stickiness = bool(_sticky_step_opts["learn_stickiness"])
                 sess["agent"].perceived_s = float(_sticky_step_opts["perceived_s"])
 
     demo = data.get("demo") or "sticky_step"
     if demo == "soph_sticky_1":
-        frame = current_soph_step_frame(1)
-    elif demo == "soph_sticky_2":
-        frame = current_soph_step_frame(2)
+        frame = current_soph_step_frame()
     else:
         frame = current_sticky_step_frame()
     frame["ok"] = True
@@ -1415,7 +1385,6 @@ PAGE = r"""
           <option value="hyperbolic_ss_ll">hyperbolic_ss_ll</option>
           <option value="sticky_step">sticky_step</option>
           <option value="soph_sticky_1">Sophisticated 1</option>
-          <option value="soph_sticky_2">Sophisticated 2</option>
         </select>
       </label>
       <button type="button" class="secondary" id="btnReset">Reset</button>
@@ -1481,7 +1450,6 @@ PAGE = r"""
         <select id="scanAgentType">
           <option value="sticky_step">Sticky Step (Naive)</option>
           <option value="soph_sticky_1">Sophisticated 1</option>
-          <option value="soph_sticky_2">Sophisticated 2</option>
         </select>
       </label>
       <label style="min-width:100px;" title="Decision days simulated per prior s">
@@ -1692,11 +1660,7 @@ function steppableDemo() {
 }
 
 function isStickySteppable(demo) {
-  return (
-    demo === "sticky_step" ||
-    demo === "soph_sticky_1" ||
-    demo === "soph_sticky_2"
-  );
+  return demo === "sticky_step" || demo === "soph_sticky_1";
 }
 
 function syncStepHint() {
@@ -2182,7 +2146,6 @@ function fillMeta(el, payload) {
     const agentLabels = {
       sticky_step: "Sticky Step (Naive)",
       soph_sticky_1: "Sophisticated 1",
-      soph_sticky_2: "Sophisticated 2",
     };
     const agentLabel = agentLabels[m.agent_type] || "Sticky Step (Naive)";
     el.textContent =

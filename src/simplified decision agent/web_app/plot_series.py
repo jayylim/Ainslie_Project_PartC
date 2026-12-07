@@ -1081,7 +1081,7 @@ def soph_sticky_step_frame(
     agent, environment, state, *, depth=1, label=None, day=None, last_info=None
 ):
     """
-    Stepped sophisticated sticky sails + Beta posterior (depth 1 or depth 2).
+    Stepped sophisticated sticky sails + Beta posterior.
 
     Displays anticipated stickiness values and anticipated future preferences
     (including whether each anticipated preference is a stick or switch) clearly

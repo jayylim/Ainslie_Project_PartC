@@ -43,15 +43,13 @@ const STEPPABLE_DEMOS = new Set([
   "sticky_step",
   "soph_shared",
   "soph_sticky_1",
-  "soph_sticky_2",
 ]);
 
 function isStickyStepDemo(d) {
   return (
     d === "sticky_step" ||
     d === "soph_shared" ||
-    d === "soph_sticky_1" ||
-    d === "soph_sticky_2"
+    d === "soph_sticky_1"
   );
 }
 
@@ -530,7 +528,6 @@ function fillMeta(el, payload) {
       sticky_step: "Sticky Step (Naive)",
       soph_shared: "Sophisticated Shared",
       soph_sticky_1: "Sophisticated Branch",
-      soph_sticky_2: "Sophisticated Branch2",
     };
     const agentLabel = agentLabels[m.agent_type] || "Sticky Step (Naive)";
     el.textContent =

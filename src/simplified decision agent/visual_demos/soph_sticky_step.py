@@ -34,7 +34,7 @@ except Exception:
 
 from agents.agent_configs import sticky_params
 from agents.soph_sticky_agent import SophStickyAgent
-# from agents.soph_deterministic import SophDeterministicAgent
+from agents.soph_deterministic import SophDeterministicAgent
 from environments.sticky_timeline import StickyTimelineEnvironment
 from main import env_params, sticky_env_params, max_steps
 
@@ -45,7 +45,7 @@ fixed_stickiness = prior_alpha / (prior_alpha + prior_beta)  # prior mean / pres
 learn_stickiness = sticky_params["learn_stickiness"]
 
 # Agent constructor
-AGENT_CLASS = SophStickyAgent
+AGENT_CLASS = SophDeterministicAgent
 agent_params = {**sticky_params, "perceived_s": fixed_stickiness}
 
 COLORS = {
