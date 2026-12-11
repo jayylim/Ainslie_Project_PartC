@@ -14,6 +14,10 @@ export const stickyParams = {
   learn_stickiness: true,
 };
 
+// SophDeterministicAgent / Sophisticated Stickiness demo + scan.
+// Mirrors agents/agent_configs.py soph_depth.
+export const sophDepth = 6;
+
 export const envParams = {
   length: null,
   start: 0,

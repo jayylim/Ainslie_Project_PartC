@@ -31,9 +31,9 @@ sys.path.insert(0, str(_WEB_DIR))
 
 from flask import Flask, jsonify, render_template_string, request
 
-from agents.agent_configs import agent_params, sticky_params
+from agents.agent_configs import agent_params, sticky_params, soph_depth as default_soph_depth
 from agents.hyperbolic import HypAgent
-from agents.soph_sticky_agent import SophStickyAgent
+from agents.soph_deterministic import SophDeterministicAgent
 from agents.sticky_agent import StickyHypAgent
 from environments.sticky_timeline import StickyTimelineEnvironment
 from environments.timeline import TimelineEnvironment
@@ -115,6 +115,7 @@ _sticky_step_opts = {
     "prior_alpha": DEFAULT_PRIOR_ALPHA,
     "prior_beta": DEFAULT_PRIOR_BETA,
     "perceived_s": DEFAULT_PRIOR_MEAN,
+    "soph_depth": int(default_soph_depth),
 }
 _sticky_session = {
     "environment": None,
@@ -124,7 +125,7 @@ _sticky_session = {
     "finished": False,
     "last_info": None,
 }
-_soph1_session = {
+_soph_shared_session = {
     "environment": None,
     "agent": None,
     "state": None,
@@ -269,15 +270,18 @@ def rebuild_sticky_session():
 
 
 def rebuild_soph_session():
-    """Rebuild sophisticated sticky env/agent (SophStickyAgent)."""
+    """Rebuild Sophisticated Stickiness env/agent (SophDeterministicAgent)."""
     _sync_sticky_preset_from_prior()
     env_kwargs = _build_env_params(_config)
     env_kwargs["prior_alpha"] = float(_sticky_step_opts["prior_alpha"])
     env_kwargs["prior_beta"] = float(_sticky_step_opts["prior_beta"])
     environment = StickyTimelineEnvironment(**env_kwargs)
-    agent = SophStickyAgent(**_build_sticky_agent_params(_config))
+    agent = SophDeterministicAgent(
+        **_build_sticky_agent_params(_config),
+        soph_depth=int(_sticky_step_opts.get("soph_depth", default_soph_depth)),
+    )
     state = environment.reset()
-    _soph1_session.update(
+    _soph_shared_session.update(
         {
             "environment": environment,
             "agent": agent,
@@ -287,7 +291,7 @@ def rebuild_soph_session():
             "last_info": None,
         }
     )
-    return _soph1_session
+    return _soph_shared_session
 
 
 def fresh_snapshot():
@@ -355,21 +359,23 @@ def current_sticky_step_frame():
 
 
 def current_soph_step_frame():
-    """Sophisticated sticky sails + Beta belief frame."""
-    if _soph1_session["environment"] is None:
+    """Sophisticated Stickiness sails + Beta belief frame."""
+    if _soph_shared_session["environment"] is None:
         rebuild_soph_session()
-    agent = _soph1_session["agent"]
+    agent = _soph_shared_session["agent"]
     agent.learn_stickiness = bool(_sticky_step_opts["learn_stickiness"])
     agent.perceived_s = float(_sticky_step_opts["perceived_s"])
+    depth = int(getattr(agent, "soph_depth", _sticky_step_opts.get("soph_depth", 1)))
     frame = plot_series.soph_sticky_step_frame(
         agent,
-        _soph1_session["environment"],
-        _soph1_session["state"],
-        depth=1,
-        day=_soph1_session["day"],
-        last_info=_soph1_session["last_info"],
+        _soph_shared_session["environment"],
+        _soph_shared_session["state"],
+        depth=depth,
+        label=f"Sophisticated Stickiness (depth {depth})",
+        day=_soph_shared_session["day"],
+        last_info=_soph_shared_session["last_info"],
     )
-    frame["meta"]["finished"] = _soph1_session["finished"]
+    frame["meta"]["finished"] = _soph_shared_session["finished"]
     return frame
 
 
@@ -443,7 +449,7 @@ def api_steppable_reset():
     if demo == "sticky_step":
         rebuild_sticky_session()
         return jsonify(current_sticky_step_frame())
-    if demo == "soph_sticky_1":
+    if demo == "soph_shared":
         rebuild_soph_session()
         return jsonify(current_soph_step_frame())
     rebuild_session()
@@ -514,32 +520,32 @@ def api_steppable_step():
         _sticky_session["day"] = day + 1
         return jsonify(current_sticky_step_frame())
 
-    if demo == "soph_sticky_1":
-        if _soph1_session["environment"] is None:
+    if demo == "soph_shared":
+        if _soph_shared_session["environment"] is None:
             rebuild_soph_session()
             return jsonify(current_soph_step_frame())
-        if _soph1_session["finished"]:
+        if _soph_shared_session["finished"]:
             return jsonify(current_soph_step_frame())
 
-        agent = _soph1_session["agent"]
+        agent = _soph_shared_session["agent"]
         agent.learn_stickiness = bool(_sticky_step_opts["learn_stickiness"])
         agent.perceived_s = float(_sticky_step_opts["perceived_s"])
-        environment = _soph1_session["environment"]
-        state = _soph1_session["state"]
-        day = _soph1_session["day"]
+        environment = _soph_shared_session["environment"]
+        state = _soph_shared_session["state"]
+        day = _soph_shared_session["day"]
 
         intent, _ = agent.choose_action(state, environment)
         state, finished, info = environment.step(intent)
-        _soph1_session["state"] = state
-        _soph1_session["last_info"] = info
+        _soph_shared_session["state"] = state
+        _soph_shared_session["last_info"] = info
 
         cap = _config.get("max_steps")
         hit_cap = cap is not None and (day + 1) >= cap
         if finished or hit_cap:
-            _soph1_session["finished"] = True
+            _soph_shared_session["finished"] = True
             return jsonify(current_soph_step_frame())
 
-        _soph1_session["day"] = day + 1
+        _soph_shared_session["day"] = day + 1
         return jsonify(current_soph_step_frame())
 
     if _session["environment"] is None:
@@ -593,7 +599,7 @@ def api_steppable_frame():
         return jsonify(current_hyp_ss_ll_frame())
     if demo == "sticky_step":
         return jsonify(current_sticky_step_frame())
-    if demo == "soph_sticky_1":
+    if demo == "soph_shared":
         return jsonify(current_soph_step_frame())
     if _session["environment"] is None:
         rebuild_session()
@@ -618,6 +624,17 @@ def api_sticky_options():
 
     if "learn_stickiness" in data:
         _sticky_step_opts["learn_stickiness"] = bool(data["learn_stickiness"])
+
+    if "soph_depth" in data and data["soph_depth"] is not None and data["soph_depth"] != "":
+        try:
+            depth = int(data["soph_depth"])
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "error": "soph_depth must be an integer"}), 400
+        if depth < 0:
+            return jsonify({"ok": False, "error": "soph_depth must be ≥ 0"}), 400
+        if depth != int(_sticky_step_opts.get("soph_depth", default_soph_depth)):
+            rebuild_needed = True
+        _sticky_step_opts["soph_depth"] = depth
 
     if "target_mean" in data and data["target_mean"] is not None:
         try:
@@ -656,13 +673,13 @@ def api_sticky_options():
         rebuild_soph_session()
     else:
         _sync_sticky_preset_from_prior()
-        for sess in (_sticky_session, _soph1_session):
+        for sess in (_sticky_session, _soph_shared_session):
             if sess["agent"] is not None:
                 sess["agent"].learn_stickiness = bool(_sticky_step_opts["learn_stickiness"])
                 sess["agent"].perceived_s = float(_sticky_step_opts["perceived_s"])
 
     demo = data.get("demo") or "sticky_step"
-    if demo == "soph_sticky_1":
+    if demo == "soph_shared":
         frame = current_soph_step_frame()
     else:
         frame = current_sticky_step_frame()
@@ -735,6 +752,9 @@ def run_sticky_scan(opts=None, *, resimulate=True):
         "discount_factor": float(_config["discount_factor"]),
         "vision": _config["vision"],
         "horizon": _parse_optional_int(_config.get("horizon")),
+        "soph_depth": int(
+            opts.get("soph_depth", sticky_scan.DEFAULT_SCAN_OPTS.get("soph_depth", 1))
+        ),
     }
     if agent_kwargs["horizon"] is None:
         # Infinite timeline needs a finite foresight horizon for sticky scan.
@@ -801,6 +821,14 @@ def api_scan():
                 opts["n_steps"] = int(data["n_steps"])
             except (TypeError, ValueError):
                 return jsonify({"ok": False, "error": "n_steps must be an integer"}), 400
+        if "soph_depth" in data and data["soph_depth"] is not None and data["soph_depth"] != "":
+            try:
+                depth = int(data["soph_depth"])
+            except (TypeError, ValueError):
+                return jsonify({"ok": False, "error": "soph_depth must be an integer"}), 400
+            if depth < 0:
+                return jsonify({"ok": False, "error": "soph_depth must be ≥ 0"}), 400
+            opts["soph_depth"] = depth
         for key in ("s_min", "s_max", "s_step"):
             if key in data and data[key] is not None:
                 try:
@@ -826,7 +854,7 @@ def api_scan():
                 not view_only
                 and not any(
                     k in data
-                    for k in ("agent_type", "n_steps", "s_min", "s_max", "s_step")
+                    for k in ("agent_type", "n_steps", "s_min", "s_max", "s_step", "soph_depth")
                 )
                 and _scan_cache.get("rows") is not None
             ):
@@ -912,6 +940,7 @@ def index():
         default_scan_s_step=DEFAULT_SCAN_OPTS["s_step"],
         default_scan_strength_min=DEFAULT_SCAN_OPTS["strength_min"],
         default_scan_strength_max=DEFAULT_SCAN_OPTS["strength_max"],
+        default_soph_depth=int(DEFAULT_SCAN_OPTS.get("soph_depth", default_soph_depth)),
     )
 
 
@@ -1185,6 +1214,7 @@ PAGE = r"""
   #singleView.hidden { display: none; }
   #stickyStepOpts.hidden { display: none; }
   #btnStepBack.hidden { display: none; }
+  #sophDepthWrap.hidden, #scanSophDepthWrap.hidden { display: none; }
   #stickyStepOpts {
     display: flex;
     flex-wrap: wrap;
@@ -1384,7 +1414,7 @@ PAGE = r"""
           <option value="hyperbolic_curve">hyperbolic_curve</option>
           <option value="hyperbolic_ss_ll">hyperbolic_ss_ll</option>
           <option value="sticky_step">sticky_step</option>
-          <option value="soph_sticky_1">Sophisticated 1</option>
+          <option value="soph_shared">Sophisticated Stickiness</option>
         </select>
       </label>
       <button type="button" class="secondary" id="btnReset">Reset</button>
@@ -1420,6 +1450,10 @@ PAGE = r"""
         <span id="stickyStepPriorMean" style="align-self:flex-end;padding-bottom:0.35rem;color:var(--muted);font-size:0.85rem;">
           fixed s=α/(α+β)={{ "%.3f"|format(default_prior_mean) }}
         </span>
+        <label id="sophDepthWrap" class="hidden" style="min-width:130px;" title="Number of future decisions simulated inside today's valuation">
+          Sophistication depth
+          <input type="number" id="sophDepth" value="{{ default_soph_depth }}" min="0" step="1"/>
+        </label>
       </div>
     </div>
     <div id="chromeNon" class="chrome hidden">
@@ -1449,12 +1483,16 @@ PAGE = r"""
         Module
         <select id="scanAgentType">
           <option value="sticky_step">Sticky Step (Naive)</option>
-          <option value="soph_sticky_1">Sophisticated 1</option>
+          <option value="soph_shared">Sophisticated Stickiness</option>
         </select>
       </label>
       <label style="min-width:100px;" title="Decision days simulated per prior s">
         n_steps
         <input type="number" id="scanNSteps" value="{{ default_scan_n_steps }}" min="1" step="1"/>
+      </label>
+      <label id="scanSophDepthWrap" class="hidden" style="min-width:130px;" title="Sophistication depth used by Sophisticated Stickiness scans">
+        Sophistication depth
+        <input type="number" id="scanSophDepth" value="{{ default_soph_depth }}" min="0" step="1"/>
       </label>
       <label style="min-width:100px;">
         s min
@@ -1554,6 +1592,7 @@ const DEFAULT_SCAN = {
   s_step: {{ default_scan_s_step|tojson }},
   strength_min: {{ default_scan_strength_min|tojson }},
   strength_max: {{ default_scan_strength_max|tojson }},
+  soph_depth: {{ default_soph_depth|tojson }},
 };
 
 let vision = DEFAULT_VISION;
@@ -1590,6 +1629,10 @@ const stickyStepPriorAlphaEl = document.getElementById("stickyStepPriorAlpha");
 const stickyStepPriorBetaEl = document.getElementById("stickyStepPriorBeta");
 const stickyStepTargetMeanEl = document.getElementById("stickyStepTargetMean");
 const stickyStepPriorMeanEl = document.getElementById("stickyStepPriorMean");
+const sophDepthEl = document.getElementById("sophDepth");
+const sophDepthWrap = document.getElementById("sophDepthWrap");
+const scanSophDepthEl = document.getElementById("scanSophDepth");
+const scanSophDepthWrap = document.getElementById("scanSophDepthWrap");
 const btnStickyFromMean = document.getElementById("btnStickyFromMean");
 const demoSelect = document.getElementById("demoSelect");
 const steppableDemoSelect = document.getElementById("steppableDemoSelect");
@@ -1636,9 +1679,12 @@ function applyDefaultsToForm() {
   learnStickiness = !!DEFAULT_LEARN_STICKINESS;
   stickyStepPriorAlphaEl.value = String(DEFAULT_PRIOR_ALPHA);
   stickyStepPriorBetaEl.value = String(DEFAULT_PRIOR_BETA);
+  if (sophDepthEl) sophDepthEl.value = String(DEFAULT_SCAN.soph_depth ?? 6);
+  if (scanSophDepthEl) scanSophDepthEl.value = String(DEFAULT_SCAN.soph_depth ?? 6);
   stickyStepTargetMeanEl.value = String(DEFAULT_PRIOR_MEAN);
   syncStickyPriorMeanLabel(DEFAULT_PRIOR_MEAN);
   scanAgentTypeEl.value = String(DEFAULT_SCAN.agent_type || "sticky_step");
+  if (typeof syncScanSophDepthVisibility === "function") syncScanSophDepthVisibility();
   scanNStepsEl.value = String(DEFAULT_SCAN.n_steps);
   scanSMinEl.value = String(DEFAULT_SCAN.s_min);
   scanSMaxEl.value = String(DEFAULT_SCAN.s_max);
@@ -1660,12 +1706,33 @@ function steppableDemo() {
 }
 
 function isStickySteppable(demo) {
-  return demo === "sticky_step" || demo === "soph_sticky_1";
+  return demo === "sticky_step" || demo === "soph_shared";
+}
+
+function parseSophDepth(raw) {
+  const n = parseInt(raw, 10);
+  if (!Number.isFinite(n) || n < 0) return Number(DEFAULT_SCAN.soph_depth ?? 6);
+  return n;
+}
+
+function syncSophDepthVisibility() {
+  if (sophDepthWrap) {
+    sophDepthWrap.classList.toggle("hidden", steppableDemo() !== "soph_shared");
+  }
+}
+
+function syncScanSophDepthVisibility() {
+  if (!scanSophDepthWrap || !scanAgentTypeEl) return;
+  scanSophDepthWrap.classList.toggle(
+    "hidden",
+    (scanAgentTypeEl.value || "sticky_step") !== "soph_shared"
+  );
 }
 
 function syncStepHint() {
   const demo = steppableDemo();
   stickyStepOptsEl.classList.toggle("hidden", !isStickySteppable(demo));
+  syncSophDepthVisibility();
   btnStepBack.classList.toggle("hidden", demo !== "hyperbolic_ss_ll");
   if (demo === "visualizing_main") {
     stepHint.textContent =
@@ -1803,6 +1870,7 @@ function currentScanOpts() {
     s_step: parseFloat(scanSStepEl.value),
     strength_min: parseInt(scanStrengthMinEl.value, 10),
     strength_max: parseInt(scanStrengthMaxEl.value, 10),
+    soph_depth: parseSophDepth(scanSophDepthEl ? scanSophDepthEl.value : DEFAULT_SCAN.soph_depth),
   };
 }
 
@@ -1875,11 +1943,22 @@ function scheduleScan() {
 }
 
 scanAgentTypeEl.addEventListener("change", () => {
+  syncScanSophDepthVisibility();
   if (section !== "scan") return;
   runScan().catch((err) => {
     metaEl.textContent = "Scan failed: " + err;
   });
 });
+if (scanSophDepthEl) {
+  scanSophDepthEl.addEventListener("change", () => {
+    scanSophDepthEl.value = String(parseSophDepth(scanSophDepthEl.value));
+    if (section !== "scan") return;
+    runScan().catch((err) => {
+      metaEl.textContent = "Scan failed: " + err;
+    });
+  });
+}
+syncScanSophDepthVisibility();
 
 function scheduleScanViewFilter() {
   if (section !== "scan") return;
@@ -1976,6 +2055,7 @@ async function pushStickyOptions({ normalizeInputs = false, targetMean = null } 
     body.prior_beta = prior_beta;
   }
   body.demo = steppableDemo();
+  if (sophDepthEl) body.soph_depth = parseSophDepth(sophDepthEl.value);
 
   const res = await fetch("/api/steppable/sticky_options", {
     method: "POST",
@@ -2044,6 +2124,15 @@ stickyStepPriorBetaEl.addEventListener("change", () => {
     metaEl.textContent = "Sticky options failed: " + err;
   });
 });
+if (sophDepthEl) {
+  sophDepthEl.addEventListener("input", scheduleStickyOptions);
+  sophDepthEl.addEventListener("change", () => {
+    sophDepthEl.value = String(parseSophDepth(sophDepthEl.value));
+    pushStickyOptions({ normalizeInputs: true }).catch((err) => {
+      metaEl.textContent = "Sticky options failed: " + err;
+    });
+  });
+}
 btnStickyFromMean.addEventListener("click", () => {
   applyStickyFromMean().catch((err) => {
     metaEl.textContent = "Prior from s failed: " + err;
@@ -2145,7 +2234,7 @@ function fillMeta(el, payload) {
     }
     const agentLabels = {
       sticky_step: "Sticky Step (Naive)",
-      soph_sticky_1: "Sophisticated 1",
+      soph_shared: "Sophisticated Stickiness",
     };
     const agentLabel = agentLabels[m.agent_type] || "Sticky Step (Naive)";
     el.textContent =
@@ -2191,8 +2280,9 @@ function fillMeta(el, payload) {
       );
     }
     const doneBit = m.finished ? " · Finished" : "";
+    const modLabel = m.label || `Sophisticated Stickiness (depth ${m.depth ?? 1})`;
     el.innerHTML =
-      `Sophisticated ${m.depth ?? 1} · ` +
+      `${modLabel} · ` +
       dayBit +
       `${learnBit} · Perceived stickiness = ${perc} · Prior mean = ${priorMean} · ` +
       `alpha = ${Number(m.alpha).toFixed(1)}, beta = ${Number(m.beta).toFixed(1)} · ` +
@@ -2486,6 +2576,7 @@ steppableDemoSelect.addEventListener("change", async () => {
           learn_stickiness: learnStickiness,
           prior_alpha: clampPositive(stickyStepPriorAlphaEl.value, DEFAULT_PRIOR_ALPHA),
           prior_beta: clampPositive(stickyStepPriorBetaEl.value, DEFAULT_PRIOR_BETA),
+          soph_depth: parseSophDepth(sophDepthEl && sophDepthEl.value),
         }),
       });
     }

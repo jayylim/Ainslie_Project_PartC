@@ -42,15 +42,10 @@ const STEPPABLE_DEMOS = new Set([
   "hyperbolic_ss_ll",
   "sticky_step",
   "soph_shared",
-  "soph_sticky_1",
 ]);
 
 function isStickyStepDemo(d) {
-  return (
-    d === "sticky_step" ||
-    d === "soph_shared" ||
-    d === "soph_sticky_1"
-  );
+  return d === "sticky_step" || d === "soph_shared";
 }
 
 let vision = DEFAULT_VISION;
@@ -94,6 +89,10 @@ const learnStickinessOn = document.getElementById("learnStickinessOn");
 const stickyStepPriorAlphaEl = document.getElementById("stickyStepPriorAlpha");
 const stickyStepPriorBetaEl = document.getElementById("stickyStepPriorBeta");
 const stickyStepPriorMeanEl = document.getElementById("stickyStepPriorMean");
+const sophDepthEl = document.getElementById("sophDepth");
+const sophDepthWrap = document.getElementById("sophDepthWrap");
+const scanSophDepthEl = document.getElementById("scanSophDepth");
+const scanSophDepthWrap = document.getElementById("scanSophDepthWrap");
 const delayMaxEl = document.getElementById("delayMax");
 const delayStepEl = document.getElementById("delayStep");
 const stickinessEl = document.getElementById("stickiness");
@@ -160,6 +159,8 @@ function applyDefaultsToForm() {
   learnStickiness = !!DEFAULT_LEARN_STICKINESS;
   stickyStepPriorAlphaEl.value = String(DEFAULT_PRIOR_ALPHA);
   stickyStepPriorBetaEl.value = String(DEFAULT_PRIOR_BETA);
+  if (sophDepthEl) sophDepthEl.value = String(DEFAULT_SCAN.soph_depth ?? 6);
+  if (scanSophDepthEl) scanSophDepthEl.value = String(DEFAULT_SCAN.soph_depth ?? 6);
   syncStickyPriorMeanLabel(DEFAULT_PRIOR_MEAN);
   syncLearnStickinessButtons();
 }
@@ -176,6 +177,7 @@ function syncChrome() {
   chromeScan.classList.toggle("hidden", !scan);
   document.getElementById("chromeMultiSticky").classList.toggle("hidden", !isMs);
   stickyStepOptsEl.classList.toggle("hidden", !isStickyStepDemo(demo));
+  if (sophDepthWrap) sophDepthWrap.classList.toggle("hidden", demo !== "soph_shared");
   btnStepBack.classList.toggle("hidden", demo !== "hyperbolic_ss_ll");
   if (isStickyStepDemo(demo)) {
     stepHint.textContent =
@@ -286,6 +288,7 @@ async function setDemo(name) {
             stickyStepPriorBetaEl.value,
             DEFAULT_PRIOR_BETA
           ),
+          soph_depth: parseSophDepth(sophDepthEl && sophDepthEl.value),
         }),
       });
       const res = await apiFetch("/api/steppable/reset", {
@@ -364,6 +367,20 @@ function clampPositive(raw, fallback) {
   return n;
 }
 
+function parseSophDepth(raw) {
+  const n = Math.trunc(Number(raw));
+  if (!Number.isFinite(n) || n < 0) return Math.trunc(DEFAULT_SCAN.soph_depth ?? 6);
+  return n;
+}
+
+function syncScanSophDepthVisibility() {
+  if (!scanSophDepthWrap || !scanAgentTypeEl) return;
+  scanSophDepthWrap.classList.toggle(
+    "hidden",
+    (scanAgentTypeEl.value || "sticky_step") !== "soph_shared"
+  );
+}
+
 function syncStickyPriorMeanLabel(mean) {
   const m = Number(mean);
   const text = Number.isFinite(m) ? m.toFixed(3) : "—";
@@ -391,6 +408,7 @@ async function pushStickyOptions({ normalizeInputs = false } = {}) {
       learn_stickiness: learnStickiness,
       prior_alpha,
       prior_beta,
+      soph_depth: parseSophDepth(sophDepthEl && sophDepthEl.value),
     }),
   });
   if (!res.ok) throw new Error("HTTP " + res.status);
@@ -426,6 +444,15 @@ stickyStepPriorBetaEl.addEventListener("change", () => {
     metaEl.textContent = "Sticky options failed: " + err;
   });
 });
+if (sophDepthEl) {
+  sophDepthEl.addEventListener("input", scheduleStickyOptions);
+  sophDepthEl.addEventListener("change", () => {
+    sophDepthEl.value = String(parseSophDepth(sophDepthEl.value));
+    pushStickyOptions({ normalizeInputs: true }).catch((err) => {
+      metaEl.textContent = "Sticky options failed: " + err;
+    });
+  });
+}
 
 async function pushConfig() {
   const cfg = currentConfig();
@@ -526,8 +553,7 @@ function fillMeta(el, payload) {
     }
     const agentLabels = {
       sticky_step: "Sticky Step (Naive)",
-      soph_shared: "Sophisticated Shared",
-      soph_sticky_1: "Sophisticated Branch",
+      soph_shared: "Sophisticated Stickiness",
     };
     const agentLabel = agentLabels[m.agent_type] || "Sticky Step (Naive)";
     el.textContent =
@@ -839,6 +865,9 @@ function currentScanOpts() {
     s_step: parseFloat(scanSStepEl.value),
     strength_min: parseInt(scanStrengthMinEl.value, 10),
     strength_max: parseInt(scanStrengthMaxEl.value, 10),
+    soph_depth: parseSophDepth(
+      scanSophDepthEl ? scanSophDepthEl.value : DEFAULT_SCAN.soph_depth
+    ),
   };
 }
 
@@ -997,11 +1026,22 @@ function scheduleConfig() {
 });
 
 scanAgentTypeEl.addEventListener("change", () => {
+  syncScanSophDepthVisibility();
   if (demo !== "scan") return;
   runScan().catch((err) => {
     metaEl.textContent = "Scan failed: " + err;
   });
 });
+if (scanSophDepthEl) {
+  scanSophDepthEl.addEventListener("change", () => {
+    scanSophDepthEl.value = String(parseSophDepth(scanSophDepthEl.value));
+    if (demo !== "scan") return;
+    runScan().catch((err) => {
+      metaEl.textContent = "Scan failed: " + err;
+    });
+  });
+}
+syncScanSophDepthVisibility();
 
 [scanNStepsEl, scanSMinEl, scanSMaxEl, scanSStepEl].forEach((el) => {
   el.addEventListener("change", scheduleScan);
@@ -1119,6 +1159,8 @@ btnResetDefaults.addEventListener("click", async () => {
       await pushStickyOptions();
     } else if (demo === "scan") {
       scanAgentTypeEl.value = String(DEFAULT_SCAN.agent_type || "sticky_step");
+      if (scanSophDepthEl) scanSophDepthEl.value = String(DEFAULT_SCAN.soph_depth ?? 6);
+      syncScanSophDepthVisibility();
       scanNStepsEl.value = String(DEFAULT_SCAN.n_steps);
       scanSMinEl.value = String(DEFAULT_SCAN.s_min);
       scanSMaxEl.value = String(DEFAULT_SCAN.s_max);

@@ -7,16 +7,15 @@
  *   each step: greedy intent under ŝ → realize → Beta update from stick/switch
  */
 
+import { sophDepth } from "./configs.js";
 import { integers_for_mean } from "./prior_from_mean.js";
 import { StickyHypAgent } from "./sticky_agent.js";
 import { SophDeterministicAgent } from "./soph_deterministic.js";
-import { SophStickyAgent } from "./soph_sticky_agent.js";
 import { StickyTimelineEnvironment } from "./sticky_timeline.js";
 
 export const VALID_SCAN_AGENTS = [
   "sticky_step",
   "soph_shared",
-  "soph_sticky_1",
 ];
 
 export const DEFAULT_SCAN_OPTS = {
@@ -27,12 +26,17 @@ export const DEFAULT_SCAN_OPTS = {
   s_step: 0.01,
   strength_min: 2,
   strength_max: 200,
+  // Used when agent_type == "soph_shared" (from configs.sophDepth)
+  soph_depth: Math.trunc(sophDepth),
 };
 
 function makeScanAgent(agent_type, agent_kwargs) {
-  if (agent_type === "sticky_step") return new StickyHypAgent(agent_kwargs);
-  if (agent_type === "soph_shared") return new SophDeterministicAgent(agent_kwargs);
-  if (agent_type === "soph_sticky_1") return new SophStickyAgent(agent_kwargs);
+  const kwargs = { ...agent_kwargs };
+  if (agent_type === "soph_shared") {
+    if (kwargs.soph_depth == null) kwargs.soph_depth = DEFAULT_SCAN_OPTS.soph_depth;
+    return new SophDeterministicAgent(kwargs);
+  }
+  if (agent_type === "sticky_step") return new StickyHypAgent(kwargs);
   throw new Error(
     `agent_type must be one of ${VALID_SCAN_AGENTS.join(", ")}, got ${agent_type}`
   );

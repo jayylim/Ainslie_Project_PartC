@@ -13,11 +13,11 @@ import {
   DEFAULT_DELAY_MAX,
   DEFAULT_DELAY_STEP,
   envParams,
+  sophDepth,
 } from "./configs.js";
 import { HypAgent } from "./hyperbolic.js";
 import { StickyHypAgent } from "./sticky_agent.js";
 import { SophDeterministicAgent } from "./soph_deterministic.js";
-import { SophStickyAgent } from "./soph_sticky_agent.js";
 import { TimelineEnvironment } from "./timeline.js";
 import { StickyTimelineEnvironment } from "./sticky_timeline.js";
 import * as plot_series from "./plot_series.js";
@@ -46,18 +46,10 @@ const _sticky_step_opts = {
   prior_alpha: DEFAULT_PRIOR_ALPHA,
   prior_beta: DEFAULT_PRIOR_BETA,
   perceived_s: DEFAULT_PRIOR_MEAN,
+  soph_depth: Math.trunc(sophDepth),
 };
 
 const _sticky_session = {
-  environment: null,
-  agent: null,
-  state: null,
-  day: 0,
-  finished: false,
-  last_info: null,
-};
-
-const _soph1_session = {
   environment: null,
   agent: null,
   state: null,
@@ -182,27 +174,6 @@ function rebuildStickySession() {
   return _sticky_session;
 }
 
-function rebuildSophSession() {
-  syncStickyPresetFromPrior();
-  const env_kwargs = {
-    ...buildEnvParams(_config),
-    prior_alpha: Number(_sticky_step_opts.prior_alpha),
-    prior_beta: Number(_sticky_step_opts.prior_beta),
-  };
-  const environment = new StickyTimelineEnvironment(env_kwargs);
-  const agent = new SophStickyAgent(buildStickyAgentParams(_config));
-  const state = environment.reset();
-  Object.assign(_soph1_session, {
-    environment,
-    agent,
-    state,
-    day: 0,
-    finished: false,
-    last_info: null,
-  });
-  return _soph1_session;
-}
-
 function rebuildSophSharedSession() {
   syncStickyPresetFromPrior();
   const env_kwargs = {
@@ -211,7 +182,10 @@ function rebuildSophSharedSession() {
     prior_beta: Number(_sticky_step_opts.prior_beta),
   };
   const environment = new StickyTimelineEnvironment(env_kwargs);
-  const agent = new SophDeterministicAgent(buildStickyAgentParams(_config));
+  const agent = new SophDeterministicAgent({
+    ...buildStickyAgentParams(_config),
+    soph_depth: Math.trunc(_sticky_step_opts.soph_depth ?? sophDepth),
+  });
   const state = environment.reset();
   Object.assign(_soph_shared_session, {
     environment,
@@ -240,7 +214,6 @@ export function rebuildSession(cfg = null) {
   resetHypSsLlSession();
   rebuildStickySession();
   rebuildSophSharedSession();
-  rebuildSophSession();
   return _session;
 }
 
@@ -304,38 +277,19 @@ function currentStickyStepFrame() {
   return frame;
 }
 
-function currentSophStepFrame() {
-  if (_soph1_session.environment == null) rebuildSophSession();
-  const agent = _soph1_session.agent;
-  agent.learn_stickiness = Boolean(_sticky_step_opts.learn_stickiness);
-  agent.perceived_s = Number(_sticky_step_opts.perceived_s);
-  const frame = plot_series.soph_sticky_step_frame(
-    agent,
-    _soph1_session.environment,
-    _soph1_session.state,
-    {
-      depth: 1,
-      label: "Sophisticated Branch",
-      day: _soph1_session.day,
-      last_info: _soph1_session.last_info,
-    }
-  );
-  frame.meta.finished = _soph1_session.finished;
-  return frame;
-}
-
 function currentSophSharedFrame() {
   if (_soph_shared_session.environment == null) rebuildSophSharedSession();
   const agent = _soph_shared_session.agent;
   agent.learn_stickiness = Boolean(_sticky_step_opts.learn_stickiness);
   agent.perceived_s = Number(_sticky_step_opts.perceived_s);
+  const depth = Math.trunc(agent.soph_depth ?? _sticky_step_opts.soph_depth ?? sophDepth);
   const frame = plot_series.soph_sticky_step_frame(
     agent,
     _soph_shared_session.environment,
     _soph_shared_session.state,
     {
-      depth: 1,
-      label: "Sophisticated Shared",
+      depth,
+      label: `Sophisticated Stickiness (depth ${depth})`,
       day: _soph_shared_session.day,
       last_info: _soph_shared_session.last_info,
     }
@@ -410,10 +364,6 @@ export function apiSteppableReset(demo = "visualizing_main") {
   if (demo === "soph_shared") {
     rebuildSophSharedSession();
     return jsonOk(currentSophSharedFrame());
-  }
-  if (demo === "soph_sticky_1") {
-    rebuildSophSession();
-    return jsonOk(currentSophStepFrame());
   }
   rebuildSession();
   return jsonOk(currentSailsFrame());
@@ -503,35 +453,6 @@ export function apiSteppableStep(demo = "visualizing_main") {
     return jsonOk(currentSophSharedFrame());
   }
 
-  if (demo === "soph_sticky_1") {
-    if (_soph1_session.environment == null) {
-      rebuildSophSession();
-      return jsonOk(currentSophStepFrame());
-    }
-    if (_soph1_session.finished) return jsonOk(currentSophStepFrame());
-
-    const agent = _soph1_session.agent;
-    agent.learn_stickiness = Boolean(_sticky_step_opts.learn_stickiness);
-    agent.perceived_s = Number(_sticky_step_opts.perceived_s);
-    const environment = _soph1_session.environment;
-    const state = _soph1_session.state;
-    const day = _soph1_session.day;
-
-    const [intent] = agent.choose_action(state, environment);
-    const [nextState, finished, info] = environment.step(intent);
-    _soph1_session.state = nextState;
-    _soph1_session.last_info = info;
-
-    const cap = _config.max_steps;
-    const hit_cap = cap != null && day + 1 >= cap;
-    if (finished || hit_cap) {
-      _soph1_session.finished = true;
-      return jsonOk(currentSophStepFrame());
-    }
-    _soph1_session.day = day + 1;
-    return jsonOk(currentSophStepFrame());
-  }
-
   if (_session.environment == null) {
     rebuildSession();
     return jsonOk(currentSailsFrame());
@@ -573,7 +494,6 @@ export function apiSteppableFrame(demo = "visualizing_main") {
   if (demo === "hyperbolic_ss_ll") return jsonOk(currentHypSsLlFrame());
   if (demo === "sticky_step") return jsonOk(currentStickyStepFrame());
   if (demo === "soph_shared") return jsonOk(currentSophSharedFrame());
-  if (demo === "soph_sticky_1") return jsonOk(currentSophStepFrame());
   if (_session.environment == null) rebuildSession();
   return jsonOk(currentSailsFrame());
 }
@@ -584,6 +504,17 @@ export function apiStickyOptions(data = {}) {
 
   if ("learn_stickiness" in data) {
     _sticky_step_opts.learn_stickiness = Boolean(data.learn_stickiness);
+  }
+
+  if ("soph_depth" in data && data.soph_depth != null && data.soph_depth !== "") {
+    const depth = Math.trunc(Number(data.soph_depth));
+    if (!Number.isFinite(depth) || depth < 0) {
+      return jsonError("soph_depth must be an integer ≥ 0");
+    }
+    if (depth !== Math.trunc(Number(_sticky_step_opts.soph_depth))) {
+      _sticky_step_opts.soph_depth = depth;
+      rebuild_needed = true;
+    }
   }
 
   for (const key of ["prior_alpha", "prior_beta"]) {
@@ -600,14 +531,9 @@ export function apiStickyOptions(data = {}) {
   if (rebuild_needed || _sticky_session.environment == null) {
     rebuildStickySession();
     rebuildSophSharedSession();
-    rebuildSophSession();
   } else {
     syncStickyPresetFromPrior();
-    for (const sess of [
-      _sticky_session,
-      _soph_shared_session,
-      _soph1_session,
-    ]) {
+    for (const sess of [_sticky_session, _soph_shared_session]) {
       if (sess.agent != null) {
         sess.agent.learn_stickiness = Boolean(_sticky_step_opts.learn_stickiness);
         sess.agent.perceived_s = Number(_sticky_step_opts.perceived_s);
@@ -617,11 +543,7 @@ export function apiStickyOptions(data = {}) {
 
   const demo = data.demo || "sticky_step";
   const frame =
-    demo === "soph_shared"
-      ? currentSophSharedFrame()
-      : demo === "soph_sticky_1"
-        ? currentSophStepFrame()
-        : currentStickyStepFrame();
+    demo === "soph_shared" ? currentSophSharedFrame() : currentStickyStepFrame();
   frame.ok = true;
   frame.options = structuredClone(_sticky_step_opts);
   return jsonOk(frame);
@@ -731,6 +653,9 @@ export function runStickyScan(opts = null, { resimulate = true } = {}) {
 
   const agent_kwargs = {
     ...buildAgentParams(_config),
+    soph_depth: Math.trunc(
+      next.soph_depth ?? _sticky_step_opts.soph_depth ?? DEFAULT_SCAN_OPTS.soph_depth ?? sophDepth
+    ),
   };
   if (agent_kwargs.horizon == null) {
     agent_kwargs.horizon = 10;
@@ -783,6 +708,13 @@ export function apiScan(data = null) {
       if (!Number.isFinite(n)) return jsonError("n_steps must be an integer");
       opts.n_steps = n;
     }
+    if ("soph_depth" in data && data.soph_depth != null && data.soph_depth !== "") {
+      const depth = Math.trunc(Number(data.soph_depth));
+      if (!Number.isFinite(depth) || depth < 0) {
+        return jsonError("soph_depth must be an integer ≥ 0");
+      }
+      opts.soph_depth = depth;
+    }
     for (const key of ["s_min", "s_max", "s_step"]) {
       if (!(key in data) || data[key] == null) continue;
       const v = Number(data[key]);
@@ -805,7 +737,7 @@ export function apiScan(data = null) {
       }
       if (
         !view_only &&
-        !["agent_type", "n_steps", "s_min", "s_max", "s_step"].some((k) => k in data) &&
+                !["agent_type", "n_steps", "s_min", "s_max", "s_step", "soph_depth"].some((k) => k in data) &&
         _scan_cache.rows != null
       ) {
         view_only = true;
