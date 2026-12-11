@@ -77,8 +77,8 @@ s_min = 0.5
 s_max = 0.99
 s_step = 0.01
 agent_type = "soph_shared"  # sticky_step | soph_shared
-# None → agents/agent_configs.soph_depth (used only for soph_shared)
-soph_depth = None
+# Sophistication depth for soph_shared scans. Default matches agents/agent_configs.soph_depth.
+soph_depth = int(config_soph_depth)
 # None → use sticky_params
 discount_factor = None
 horizon = None
@@ -646,7 +646,9 @@ def main():
 
     unique_targets = unique_s_targets(s_min, s_max, s_step)
 
-    depth = DEFAULT_SCAN_OPTS["soph_depth"] if soph_depth is None else int(soph_depth)
+    depth = int(config_soph_depth) if soph_depth is None else int(soph_depth)
+    if depth < 0:
+        raise SystemExit("soph_depth must be ≥ 0")
     agent_kwargs = {
         "discount_factor": (
             sticky_params["discount_factor"]

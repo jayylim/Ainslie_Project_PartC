@@ -718,6 +718,9 @@ def _scan_frame_from_cache(opts):
     frame["summary"] = summary
     frame["meta"]["finished"] = False
     frame["meta"]["agent_type"] = opts.get("agent_type", "sticky_step")
+    frame["meta"]["soph_depth"] = int(
+        opts.get("soph_depth", sticky_scan.DEFAULT_SCAN_OPTS.get("soph_depth", default_soph_depth))
+    )
     frame["meta"]["n_span"] = _scan_cache.get("n_span")
     frame["meta"]["filter_strength_min"] = strength_min
     frame["meta"]["filter_strength_max"] = strength_max
@@ -1490,7 +1493,7 @@ PAGE = r"""
         n_steps
         <input type="number" id="scanNSteps" value="{{ default_scan_n_steps }}" min="1" step="1"/>
       </label>
-      <label id="scanSophDepthWrap" class="hidden" style="min-width:130px;" title="Sophistication depth used by Sophisticated Stickiness scans">
+      <label id="scanSophDepthWrap" style="min-width:130px;" title="Sophistication depth used by Sophisticated Stickiness scans">
         Sophistication depth
         <input type="number" id="scanSophDepth" value="{{ default_soph_depth }}" min="0" step="1"/>
       </label>
@@ -1723,10 +1726,9 @@ function syncSophDepthVisibility() {
 
 function syncScanSophDepthVisibility() {
   if (!scanSophDepthWrap || !scanAgentTypeEl) return;
-  scanSophDepthWrap.classList.toggle(
-    "hidden",
-    (scanAgentTypeEl.value || "sticky_step") !== "soph_shared"
-  );
+  const sophisticated = (scanAgentTypeEl.value || "sticky_step") === "soph_shared";
+  scanSophDepthWrap.classList.remove("hidden");
+  if (scanSophDepthEl) scanSophDepthEl.disabled = !sophisticated;
 }
 
 function syncStepHint() {
@@ -2237,8 +2239,13 @@ function fillMeta(el, payload) {
       soph_shared: "Sophisticated Stickiness",
     };
     const agentLabel = agentLabels[m.agent_type] || "Sticky Step (Naive)";
+    const depthBit =
+      m.agent_type === "soph_shared" && m.soph_depth != null
+        ? `depth=${m.soph_depth} · `
+        : "";
     el.textContent =
       `Scan (${agentLabel}) · steps=${m.n_steps ?? "—"} · points=${m.n_points ?? "—"} · ` +
+      depthBit +
       `s ∈ [${Number(m.s_min).toFixed(3)}, ${Number(m.s_max).toFixed(3)}] · ` +
       `view N=α+β ∈ [${nLo ?? "—"}, ${nHi ?? "—"}]` +
       priorBit;
@@ -2467,6 +2474,7 @@ async function refresh() {
       return;
     }
     if (section === "scan") {
+      syncScanSophDepthVisibility();
       await runScan();
       return;
     }

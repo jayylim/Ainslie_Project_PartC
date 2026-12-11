@@ -623,6 +623,9 @@ function scanFrameFromCache(opts) {
   frame.summary = summary;
   frame.meta.finished = false;
   frame.meta.agent_type = opts.agent_type || "sticky_step";
+  frame.meta.soph_depth = Math.trunc(
+    opts.soph_depth ?? DEFAULT_SCAN_OPTS.soph_depth ?? sophDepth
+  );
   frame.meta.n_span = _scan_cache.n_span;
   frame.meta.filter_strength_min = strength_min;
   frame.meta.filter_strength_max = strength_max;

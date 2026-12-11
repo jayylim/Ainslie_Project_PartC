@@ -307,6 +307,7 @@ async function setDemo(name) {
       if (!res.ok) throw new Error("HTTP " + res.status);
       draw(await res.json());
     } else if (demo === "scan") {
+      syncScanSophDepthVisibility();
       await runScan();
     } else {
       await refresh();
@@ -375,10 +376,9 @@ function parseSophDepth(raw) {
 
 function syncScanSophDepthVisibility() {
   if (!scanSophDepthWrap || !scanAgentTypeEl) return;
-  scanSophDepthWrap.classList.toggle(
-    "hidden",
-    (scanAgentTypeEl.value || "sticky_step") !== "soph_shared"
-  );
+  const sophisticated = (scanAgentTypeEl.value || "sticky_step") === "soph_shared";
+  scanSophDepthWrap.classList.remove("hidden");
+  if (scanSophDepthEl) scanSophDepthEl.disabled = !sophisticated;
 }
 
 function syncStickyPriorMeanLabel(mean) {
@@ -556,8 +556,13 @@ function fillMeta(el, payload) {
       soph_shared: "Sophisticated Stickiness",
     };
     const agentLabel = agentLabels[m.agent_type] || "Sticky Step (Naive)";
+    const depthBit =
+      m.agent_type === "soph_shared" && m.soph_depth != null
+        ? `depth=${m.soph_depth} · `
+        : "";
     el.textContent =
       `Scan (${agentLabel}) · steps=${m.n_steps ?? "—"} · points=${m.n_points ?? "—"} · ` +
+      depthBit +
       `s ∈ [${Number(m.s_min).toFixed(3)}, ${Number(m.s_max).toFixed(3)}] · ` +
       `view N=α+β ∈ [${nLo ?? "—"}, ${nHi ?? "—"}]` +
       priorBit;
