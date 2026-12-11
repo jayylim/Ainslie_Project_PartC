@@ -14,3 +14,5 @@ sticky_params = {
     # from the agent's stick/switch choices (intent always realized).
     "learn_stickiness": True,
 }
+
+soph_depth = 6

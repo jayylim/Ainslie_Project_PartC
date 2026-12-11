@@ -32,7 +32,7 @@ try:
 except Exception:
     pass
 
-from agents.agent_configs import sticky_params
+from agents.agent_configs import sticky_params, soph_depth
 from agents.soph_sticky_agent import SophStickyAgent
 from agents.soph_deterministic import SophDeterministicAgent
 from environments.sticky_timeline import StickyTimelineEnvironment
@@ -44,9 +44,9 @@ prior_beta = sticky_env_params["prior_beta"]
 fixed_stickiness = prior_alpha / (prior_alpha + prior_beta)  # prior mean / preset
 learn_stickiness = sticky_params["learn_stickiness"]
 
-# Agent constructor
+# Agent constructor (soph_depth lives in agents/agent_configs.py)
 AGENT_CLASS = SophDeterministicAgent
-agent_params = {**sticky_params, "perceived_s": fixed_stickiness}
+agent_params = {**sticky_params, "perceived_s": fixed_stickiness, "soph_depth": soph_depth}
 
 COLORS = {
     "dessert": "#c44e52",
@@ -283,8 +283,154 @@ def plot_belief(ax_belief, beta_belief, perceived_s, *, learn):
     ax_belief.legend(loc="upper right", fontsize=9)
 
 
-def draw_frame(ax_sails, ax_belief, agent, environment, beta_belief, state, steps):
-    """Redraw sails + beta_belief from the current decision state."""
+def _s_label(i, n):
+    """Readable label for the i-th stickiness in the chosen-path sequence."""
+    if i == n - 1:
+        return "s_tail"
+    if i == 0:
+        return "s_day2 (s_tomorrow)"
+    return f"s_day{i + 2}"
+
+
+def _choice_var(day_index):
+    """Precise variable name for the chosen action on Day `day_index` (1-indexed)."""
+    return f"day{day_index}choice"
+
+
+def render_trace(ax_trace, agent, environment, state, steps):
+    """Bottom panel: step-by-step computation for today's actual decision.
+
+    Shows sophistication depth, each day's option values that drove its choice
+    (printed in inverse / deepest-first order), the stickiness sequence along
+    the ultimate chosen path, and the final V(a*) working with precise names.
+    """
+    ax_trace.clear()
+    ax_trace.axis("off")
+
+    trace = agent.decision_trace(state, environment)
+    depth = trace["depth"]
+    days = trace["days"]
+    s_values = trace["s_values"]
+    intent = trace["intent"]
+    horizon = agent.get_horizon(state, environment)
+
+    lines = [
+        f"Day {steps} decision trace  |  sophistication depth = {depth}  "
+        f"|  learn_stickiness = {trace['learn']}  |  chosen today = {intent}",
+        "",
+    ]
+
+    base_sticky = (not trace["learn"]) or depth <= 0 or len(days) <= 1
+    if base_sticky:
+        d0 = days[0]
+        ss = d0["values"].get("dessert")
+        ll = d0["values"].get("resist")
+        lines.append(
+            f"  Day 1: SS(dessert) = {ss:7.3f}   LL(resist) = {ll:7.3f}   -> chose {d0['chosen']}"
+        )
+        lines.append("")
+        lines.append("  (base sticky: no nested sophisticated path at this depth)")
+    else:
+        lines.append("  Option values per day (deepest simulated day first):")
+        for day in reversed(days):
+            ss = day["values"].get("dessert")
+            ll = day["values"].get("resist")
+            lines.append(
+                f"    Day {day['day']}: SS(dessert) = {ss:9.3f}   "
+                f"LL(resist) = {ll:9.3f}   -> chose {day['chosen']}"
+            )
+        lines.append("")
+        n_s = len(s_values)
+        s_str = "   ".join(
+            f"{_s_label(i, n_s)} = {s:.3f}" for i, s in enumerate(s_values)
+        )
+        lines.append("  Stickiness along chosen path:")
+        lines.append(f"    {s_str}")
+
+        # Determined decisions + final valuation working
+        chain = [d["chosen"] for d in days]
+        d = len(chain) - 1  # = soph_depth
+        s_tail = s_values[-1]
+        last_sim = chain[-1]  # last simulated day's choice; sticky Day (d+2)+ mixes around this
+        alt = agent._other_action(last_sim, environment, state)  # only the other binary option
+        last_var = _choice_var(d + 1)
+        # calendar day after the last simulated decision (Day d+2 onward under s_tail)
+        tail_from_day = d + 2
+
+        lines.append("")
+        lines.append("  Determined decisions:")
+        lines.append(
+            "    "
+            + "   ".join(
+                f"{_choice_var(k + 1)} = {act}" for k, act in enumerate(chain)
+            )
+        )
+        lines.append(
+            f"    last simulated (deepest nested): {last_var} = {last_sim}   |  "
+            f"resulting s_tail = {s_tail:.3f}"
+        )
+        lines.append(
+            f"    Days 1...{d + 1} are fixed choices (value simply hyperbolically discounted) "
+            f"Only Day {tail_from_day} onwards (t>={d + 1}) is sticky-weighted using s_tail: "
+            f"P(stick to {last_var}) vs switch to {alt}"
+        )
+
+        # Certain terms: t = 0..d
+        certain_names = []
+        certain_nums = []
+        certain_sum = 0.0
+        for k, act in enumerate(chain):
+            if k >= horizon:
+                break
+            v = agent.day_value(state, act, environment, k)
+            certain_sum += v
+            certain_names.append(f"V_hyp({_choice_var(k + 1)}, {k})")
+            certain_nums.append(f"{v:.3f}")
+
+        # Sticky tail: t = d+1 .. H-1  (centred on last simulated day's choice)
+        tail_sum = 0.0
+        for t in range(d + 1, horizon):
+            p = 0.5 * (1 + (2 * s_tail - 1) ** (t - d))
+            v_a = agent.day_value(state, last_sim, environment, t)
+            v_o = agent.day_value(state, alt, environment, t)
+            tail_sum += p * v_a + (1 - p) * v_o
+
+        total = certain_sum + tail_sum
+        lines.append("")
+        lines.append(
+            f"  Final computation V({intent}); "
+            f"Sticky-weighted values from Day {tail_from_day} onwards (t>={d + 1}) from {last_var}]:"
+        )
+        if certain_names:
+            lines.append("    " + " + ".join(certain_names))
+        if horizon > d + 1:
+            lines.append(
+                f"    + sum_{{t={d + 1}..{horizon - 1}}} [p_(t-{d}) · V_hyp({last_var}, t) + (1 - p_(t-{d})) · V_hyp({alt}, t)]"
+            )
+            lines.append(
+                f"      where p_k = 1/2 · (1 + (2·s_tail - 1)^k) and  s_tail = {s_tail:.3f}"
+            )
+        lines.append(
+            "    = "
+            + " + ".join(certain_nums)
+            + (f" + {tail_sum:.3f}" if horizon > d + 1 else "")
+            + f"  =  {total:.3f} \n"
+            f"  (Other day 1 option was also computed same way)")
+
+    ax_trace.text(
+        0.01,
+        0.98,
+        "\n".join(lines),
+        va="top",
+        ha="left",
+        family="monospace",
+        fontsize=9,
+        transform=ax_trace.transAxes,
+    )
+
+
+def draw_frame(ax_sails, ax_belief, ax_trace, agent, environment, beta_belief, state, steps):
+    """Redraw sails + beta_belief + decision trace from the current decision state."""
     ss_events, ll_events = outcome_events(agent, environment, state)
     n = agent.get_horizon(state, environment)
     s_hat = environment.s_hat()
@@ -350,6 +496,8 @@ def draw_frame(ax_sails, ax_belief, agent, environment, beta_belief, state, step
     ax_sails.legend(loc="upper right")
 
     plot_belief(ax_belief, beta_belief, perceived_s, learn=learn_stickiness)
+
+    render_trace(ax_trace, agent, environment, state, steps)
 
     dessert_days = agent.choice_horizon(state, "dessert", environment)
     resist_days = agent.choice_horizon(state, "resist", environment)
@@ -422,9 +570,11 @@ def main():
     steps = 0
     ll_ss_gaps = []
 
-    fig, (ax_sails, ax_belief) = plt.subplots(
-        1, 2, figsize=(14, 5), gridspec_kw={"width_ratios": [2.2, 1.0]}
-    )
+    fig = plt.figure(figsize=(14, 9.5))
+    gs = fig.add_gridspec(2, 2, height_ratios=[2, 2.5], width_ratios=[2.2, 1.0])
+    ax_sails = fig.add_subplot(gs[0, 0])
+    ax_belief = fig.add_subplot(gs[0, 1])
+    ax_trace = fig.add_subplot(gs[1, :])
     print("Starting sophisticated sticky + Bayesian visualisation (click / keypress to advance)...")
     print(
         f"learn_stickiness={learn_stickiness}  "
@@ -435,7 +585,7 @@ def main():
     while not finished and (max_steps is None or steps < max_steps):
         steps += 1
         intent, ll_ss_gap = draw_frame(
-            ax_sails, ax_belief, agent, environment, beta_belief, state, steps
+            ax_sails, ax_belief, ax_trace, agent, environment, beta_belief, state, steps
         )
         ll_ss_gaps.append(ll_ss_gap)
         state, finished, info = environment.step(intent)

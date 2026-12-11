@@ -33,15 +33,13 @@ from matplotlib.patches import Patch
 
 _PKG = Path(__file__).resolve().parent
 sys.path.insert(0, str(_PKG))
-sys.path.insert(0, str(_PKG / "web_app"))
 
-from agents.agent_configs import sticky_params
+from agents.agent_configs import sticky_params, soph_depth as config_soph_depth
 from agents.soph_deterministic import SophDeterministicAgent
-from agents.soph_sticky_agent import SophStickyAgent
 from agents.sticky_agent import StickyHypAgent
 from environments.sticky_timeline import StickyTimelineEnvironment
 from main import env_params
-from prior_from_mean import integers_for_mean
+from web_app.prior_from_mean import integers_for_mean
 
 # === Defaults shared with web Scan tab ===
 DEFAULT_SCAN_OPTS = {
@@ -53,18 +51,22 @@ DEFAULT_SCAN_OPTS = {
     # View filter only (N=α+β); does not change integer prior construction
     "strength_min": 2,
     "strength_max": 200,
+    # Used when agent_type == "soph_shared" (from agents/agent_configs.soph_depth)
+    "soph_depth": int(config_soph_depth),
 }
 
-VALID_SCAN_AGENTS = ("sticky_step", "soph_sticky_1", "soph_shared")
+VALID_SCAN_AGENTS = ("sticky_step", "soph_shared")
 
 
 def _make_scan_agent(agent_type, agent_kwargs):
-    if agent_type == "sticky_step":
-        return StickyHypAgent(**agent_kwargs)
-    if agent_type == "soph_sticky_1":
-        return SophStickyAgent(**agent_kwargs)
+    kwargs = dict(agent_kwargs)
     if agent_type == "soph_shared":
-        return SophDeterministicAgent(**agent_kwargs)
+        kwargs.setdefault("soph_depth", DEFAULT_SCAN_OPTS["soph_depth"])
+        return SophDeterministicAgent(**kwargs)
+    # StickyHypAgent does not accept soph_depth
+    kwargs.pop("soph_depth", None)
+    if agent_type == "sticky_step":
+        return StickyHypAgent(**kwargs)
     raise ValueError(
         f"agent_type must be one of {VALID_SCAN_AGENTS}, got {agent_type!r}"
     )
@@ -74,6 +76,9 @@ n_steps = 200          # decision days per prior s
 s_min = 0.5
 s_max = 0.99
 s_step = 0.01
+agent_type = "soph_shared"  # sticky_step | soph_shared
+# None → agents/agent_configs.soph_depth (used only for soph_shared)
+soph_depth = None
 # None → use sticky_params
 discount_factor = None
 horizon = None
@@ -641,6 +646,7 @@ def main():
 
     unique_targets = unique_s_targets(s_min, s_max, s_step)
 
+    depth = DEFAULT_SCAN_OPTS["soph_depth"] if soph_depth is None else int(soph_depth)
     agent_kwargs = {
         "discount_factor": (
             sticky_params["discount_factor"]
@@ -649,14 +655,20 @@ def main():
         ),
         "vision": sticky_params["vision"],
         "horizon": sticky_params["horizon"] if horizon is None else horizon,
+        "soph_depth": depth,
     }
     env_kwargs = {**env_params, "length": None}
 
+    print(
+        f"Scanning agent_type={agent_type}"
+        + (f"  soph_depth={depth}" if agent_type == "soph_shared" else "")
+    )
     rows = build_scan(
         unique_targets,
         n_steps=n_steps,
         agent_kwargs=agent_kwargs,
         env_kwargs=env_kwargs,
+        agent_type=agent_type,
     )
     print_report(rows, n_steps=n_steps)
     plot_scan(
